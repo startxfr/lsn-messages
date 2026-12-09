@@ -129,6 +129,10 @@ oidc:
   secretKeys:
     clientId: clientId
     clientSecret: clientSecret
+  ## @param oidc.silentLogin With the `keycloak` preset, set `FRONTEND_SILENT_LOGIN_ENABLED=True`: the frontend tries a `prompt=none` login at the first visit, so a user already signed in to the realm (another app of the same Suite) gets in without a click. `false` leaves the backend default (off). An `envVars` entry wins
+  silentLogin: true
+  ## @param oidc.sessionEngine With the `keycloak` preset, set `SESSION_ENGINE`. The default `django.contrib.sessions.backends.cached_db` keeps the sessions in the database, which OIDC back-channel logout needs to find and end a session; the session table then needs `manage.py clearsessions` on a schedule. It needs a backend image with the configurable engine (the STARTX image of `lsn-messages`, not `ghcr.io/suitenumerique/messages-backend` up to 0.10.0, which ignores the variable). Use `django.contrib.sessions.backends.cache` for the backend default (cache-only sessions, no back-channel logout). Switching the engine signs the current users out once. An `envVars` entry wins
+  sessionEngine: django.contrib.sessions.backends.cached_db
   ## @param oidc.createUser Messages does not create a user at the first login by default, and a first login is then rejected
   createUser: true
 

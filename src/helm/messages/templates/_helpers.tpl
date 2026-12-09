@@ -247,6 +247,13 @@ what the chart derives from the values, `envVars`, then the `envVars` of the com
 {{- $_ := set $e "OIDC_RP_SCOPES" "openid email profile" -}}
 {{- /* Keycloak sends given_name and family_name; the application default is first_name,last_name, which leaves the full name of the user empty */ -}}
 {{- $_ := set $e "OIDC_USERINFO_FULLNAME_FIELDS" "given_name,family_name" -}}
+{{- /* Single sign-on and global logout inside a Suite (ADR-0022): silent login, and database sessions for the back-channel logout. */ -}}
+{{- $silent := true -}}
+{{- if hasKey $oidc "silentLogin" }}{{- $silent = $oidc.silentLogin -}}{{- end }}
+{{- if $silent }}
+{{- $_ := set $e "FRONTEND_SILENT_LOGIN_ENABLED" "True" -}}
+{{- end }}
+{{- $_ := set $e "SESSION_ENGINE" ($oidc.sessionEngine | default "django.contrib.sessions.backends.cached_db") -}}
 {{- else if eq $preset "proconnect" }}
 {{- $_ := set $e "OIDC_OP_AUTHORIZATION_ENDPOINT" (printf "%s/api/v2/authorize" $issuer) -}}
 {{- $_ := set $e "OIDC_OP_LOGOUT_ENDPOINT" (printf "%s/api/v2/session/end" $issuer) -}}

@@ -142,6 +142,17 @@ count "oidc: keycloak sends the name claims it uses" 8 'value: "given_name,famil
 count "oidc: an envVars entry replaces the name claims" 8 'value: "first_name,last_name"' "${oidc[@]}" --set envVars.OIDC_USERINFO_FULLNAME_FIELDS=first_name\\,last_name
 count "oidc: proconnect leaves the name claims to the application" 0 'OIDC_USERINFO_FULLNAME_FIELDS' --set oidc.preset=proconnect --set oidc.issuer=https://pc
 count "oidc: proconnect asks eidas1"            8 'eidas1' --set oidc.preset=proconnect --set oidc.issuer=https://pc
+# single sign-on and global logout (ADR-0022): silent login and database sessions with the keycloak preset (8 pods run the backend image)
+count "sso keycloak: silent login on"           8 'FRONTEND_SILENT_LOGIN_ENABLED' "${oidc[@]}"
+count "sso keycloak: database sessions"         8 'value: "django.contrib.sessions.backends.cached_db"' "${oidc[@]}"
+count "sso keycloak: silentLogin=false renders nothing" 0 'FRONTEND_SILENT_LOGIN_ENABLED' "${oidc[@]}" --set oidc.silentLogin=false
+count "sso keycloak: silentLogin=false keeps the sessions" 8 'SESSION_ENGINE' "${oidc[@]}" --set oidc.silentLogin=false
+count "sso keycloak: sessionEngine replaces the default" 8 'value: "django.contrib.sessions.backends.cache"' "${oidc[@]}" --set oidc.sessionEngine=django.contrib.sessions.backends.cache
+count "sso keycloak: an envVars entry replaces the engine" 8 'value: "my.Engine"' "${oidc[@]}" --set envVars.SESSION_ENGINE=my.Engine
+count "sso keycloak: and the default engine is not rendered" 0 'cached_db' "${oidc[@]}" --set envVars.SESSION_ENGINE=my.Engine
+count "sso keycloak: an envVars entry replaces silent login" 8 'value: "False"' "${oidc[@]}" --set-string envVars.FRONTEND_SILENT_LOGIN_ENABLED=False
+count "sso proconnect: neither setting"         0 'FRONTEND_SILENT_LOGIN_ENABLED|SESSION_ENGINE' --set oidc.preset=proconnect --set oidc.issuer=https://pc
+count "sso none: neither setting"               0 'FRONTEND_SILENT_LOGIN_ENABLED|SESSION_ENGINE'
 fails "oidc: a preset needs the issuer"         'oidc.issuer is required' --set oidc.preset=keycloak
 fails "oidc: an unknown preset is refused"      'must be keycloak, proconnect or none' --set oidc.preset=nope --set oidc.issuer=x
 count "smtp: the relay is configured"           8 'MTA_OUT_RELAY_HOST' --set smtp.relay.host=smtp.example.com:587

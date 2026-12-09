@@ -10,6 +10,7 @@ and this project adheres to
 
 ### Added
 
+- Turn on silent login and database sessions with the `keycloak` preset of the chart (`oidc.silentLogin`, `oidc.sessionEngine`), for single sign-on and OIDC back-channel logout inside a Suite
 - Add `OPENSEARCH_INDEX_PREFIX` so that several instances can share one
   OpenSearch cluster (index `<prefix>messages`, `messages` by default)
 - Support passkey sign-in in the `lst-dsfr` Keycloak theme (off by default)
