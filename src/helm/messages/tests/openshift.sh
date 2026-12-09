@@ -78,6 +78,25 @@ print("\n".join(errs), file=sys.stderr)
 sys.exit(1 if errs else 0)
 PY
 
+# every volume source is rendered as given, in every pod spec that takes extra volumes (the backend image pods share backend.extraVolumes)
+vols='[{"name":"v-secret","secret":{"secretName":"s"}},{"name":"v-cm","configMap":{"name":"c"}},{"name":"v-empty","emptyDir":{}},{"name":"v-pvc","persistentVolumeClaim":{"claimName":"p"}}]'
+python3 - "$chart" "$vols" <<'PY' && ok "volumes: secret, configMap, emptyDir and claim sources reach every pod spec" || ko "volumes: a volume source is lost in a pod spec"
+import json, subprocess, sys, yaml
+chart, vols = sys.argv[1], sys.argv[2]
+args = ["helm", "template", "m", chart, "--set", "mpa.enabled=true", "--set", "pymta.tls.enabled=true", "--set", "pymta.hostname=mx.e", "--set-json", "pymta.tls.issuerRef={\"name\":\"i\"}"]
+for comp in ("backend", "frontend", "pymta", "mpa"): args += ["--set-json", f"{comp}.extraVolumes={vols}"]
+docs = [d for d in yaml.safe_load_all(subprocess.check_output(args, text=True)) if d]
+want = {v["name"]: {k: x for k, x in v.items() if k != "name"} for v in json.loads(vols)}
+errs, seen = [], 0
+for d in docs:
+    if d["kind"] not in ("Deployment", "Job"): continue
+    spec = d["spec"]["template"]["spec"]; seen += 1
+    have = {v["name"]: {k: x for k, x in v.items() if k != "name"} for v in spec.get("volumes", [])}
+    for n, v in want.items():
+        if have.get(n) != v: errs.append(f"{d['metadata']['name']} {n}: {have.get(n)}")
+print(seen, "pod specs;", "; ".join(errs) or "all as given", file=sys.stderr)
+sys.exit(1 if errs or seen < 9 else 0)
+PY
 # the environment derived from the values
 count "env: the application secrets come from the Secret" 3 'name: app$' "${conn[@]}" --set pymta.enabled=false --set workers.pools=null --set workers.beat.enabled=false --set jobs.migrate.enabled=false --set jobs.searchIndex.enabled=false --set frontend.replicas=0
 count "env: no index prefix by default"         0 'OPENSEARCH_INDEX_PREFIX'

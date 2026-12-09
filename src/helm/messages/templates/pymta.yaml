@@ -80,18 +80,28 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- if $tlsSecret }}
+          {{- if or $tlsSecret $p.extraVolumeMounts }}
           volumeMounts:
+            {{- if $tlsSecret }}
             - name: tls
               mountPath: /etc/pymta-tls
               readOnly: true
+            {{- end }}
+            {{- with $p.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- end }}
       {{- include "messages.placement" (list . $p) | nindent 6 }}
-      {{- if $tlsSecret }}
+      {{- if or $tlsSecret $p.extraVolumes }}
       volumes:
+        {{- if $tlsSecret }}
         - name: tls
           secret:
             secretName: {{ $tlsSecret }}
+        {{- end }}
+        {{- with $p.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- end }}
 ---
 apiVersion: v1

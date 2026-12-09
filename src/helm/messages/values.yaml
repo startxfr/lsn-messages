@@ -172,6 +172,9 @@ frontend:
   priorityClassName: ""
   serviceAccountName: ""
   podAnnotations: {}
+  ## @param frontend.extraVolumes / extraVolumeMounts Volumes (any Kubernetes volume source, rendered as given) and mounts added to the pods of this component
+  extraVolumes: []
+  extraVolumeMounts: []
 
 ## @section Backend (Django)
 backend:
@@ -330,6 +333,9 @@ pymta:
   priorityClassName: ""
   serviceAccountName: ""
   podAnnotations: {}
+  ## @param pymta.extraVolumes / extraVolumeMounts Volumes (any Kubernetes volume source, rendered as given) and mounts added to the pods of this component
+  extraVolumes: []
+  extraVolumeMounts: []
 
 ## @section Spam filter (rspamd), optional
 mpa:
@@ -350,6 +356,9 @@ mpa:
   priorityClassName: ""
   serviceAccountName: ""
   podAnnotations: {}
+  ## @param mpa.extraVolumes / extraVolumeMounts Volumes (any Kubernetes volume source, rendered as given) and mounts added to the pods of this component
+  extraVolumes: []
+  extraVolumeMounts: []
 
 ## @section Exposure
 ## @param ingress.enabled Expose the application: an Ingress, or a Route when running for OpenShift (`route.*`)
