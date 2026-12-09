@@ -358,7 +358,7 @@ mpa:
     pullPolicy: IfNotPresent
   replicas: 1
   ## @param mpa.config More rspamd configuration files, name to content, mounted in `/etc/rspamd/local.d` (they replace the ones of the chart with the same name:
-  ## logging.inc, options.inc, worker-normal.inc, redis.conf)
+  ## logging.inc, options.inc, worker-normal.inc, redis.conf, greylist.conf; greylisting is off by default: rspamd would answer a first mail with a soft reject)
   config: {}
   ## @param mpa.valkey State of rspamd (bayes, history, rate limits). Without it rspamd runs stateless.
   valkey:

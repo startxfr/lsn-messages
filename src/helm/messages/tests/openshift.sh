@@ -156,6 +156,7 @@ count "mpa: the DNS lists go to its own resolver" 1 'nameserver = \["m-messages-
 count "mpa: no Valkey when switched off"        0 'm-messages-mpa-valkey:6379' "${mpa[@]}" --set mpa.valkey.enabled=false
 count "mpa: no resolver when switched off"      0 'nameserver' "${mpa[@]}" --set mpa.unbound.enabled=false
 count "mpa: a file of mpa.config replaces the chart's" 1 'level = "debug";' "${mpa[@]}" --set-json 'mpa.config={"logging.inc":"level = \"debug\";\n"}'
+count "mpa: greylisting is off"                 1 'enabled = false;' "${mpa[@]}"
 count "mpa: a change of configuration rolls the pod" 1 'checksum/config:' "${mpa[@]}"
 count "mpa: the root filesystem is read only"   3 'readOnlyRootFilesystem: true' "${mpa[@]}" --set pymta.enabled=false
 count "mpa: the volumes rspamd writes to"       3 'mountPath: /(var/lib/rspamd|run/rspamd|etc/rspamd/local.d)\}' "${mpa[@]}" --set mpa.valkey.enabled=false --set mpa.unbound.enabled=false

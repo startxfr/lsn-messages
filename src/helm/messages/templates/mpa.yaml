@@ -10,6 +10,8 @@
 {{- if $m.unbound.enabled }}{{- $options = printf "%sdns {\n  nameserver = [\"%s:53\"];\n}\n" $options $unbound -}}{{- end }}
 {{- $_ := set $files "options.inc" $options -}}
 {{- $_ := set $files "worker-normal.inc" "bind_socket = \"*:11333\";\n" -}}
+{{- /* a first mail from an unknown sender would be answered "soft reject" and held back by Messages for its deferral time: greylisting is off */ -}}
+{{- $_ := set $files "greylist.conf" "enabled = false;\n" -}}
 {{- if $m.valkey.enabled }}{{- $_ := set $files "redis.conf" (printf "servers = \"%s:6379\";\n" $valkey) -}}{{- end }}
 {{- range $name, $content := ($m.config | default dict) }}{{- $_ := set $files $name $content -}}{{- end }}
 apiVersion: v1
@@ -210,10 +212,11 @@ metadata:
     {{- include "messages.common.labels" (list . "mpa-unbound") | nindent 4 }}
 data:
   unbound.conf: |
-    # recursive resolver for the DNS lists of rspamd, reachable inside the cluster only; no user, no chroot: it runs under an arbitrary user ID
+    # recursive resolver for the DNS lists of rspamd, reachable inside the cluster only; no user, no chroot: it runs under an arbitrary user ID,
+    # and without a capability it cannot bind port 53: it listens on 5353, the Service answers on 53
     server:
       interface: 0.0.0.0
-      port: 53
+      port: 5353
       access-control: 10.0.0.0/8 allow
       access-control: 172.16.0.0/12 allow
       access-control: 192.168.0.0/16 allow
@@ -257,10 +260,10 @@ spec:
             {{- $sc | nindent 12 }}
           {{- end }}
           ports:
-            - {name: dns, containerPort: 53, protocol: UDP}
-            - {name: dns-tcp, containerPort: 53, protocol: TCP}
+            - {name: dns, containerPort: 5353, protocol: UDP}
+            - {name: dns-tcp, containerPort: 5353, protocol: TCP}
           readinessProbe:
-            tcpSocket: {port: dns-tcp}
+            tcpSocket: {port: 5353}
           {{- with $u.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
