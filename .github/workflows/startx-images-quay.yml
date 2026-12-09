@@ -1,0 +1,71 @@
+# STARTX only (lsn-startx-context ADR-0015, ADR-0017, WP-0006, WP-0009): publish the backend image of the fork's devel branch on
+# quay.io/startx_lsn/messages-backend. Only the backend is rebuilt: the frontend and pymta stay on the upstream images (ghcr.io/suitenumerique)
+# referenced by digest, ADR-0015 ("we republish an app image only when we have to rebuild it"). linux/amd64 only. Never proposed upstream.
+# The image is the `runtime-prod` target of src/backend/Dockerfile, as upstream publishes it, on the shared base deploy/python-uv.
+name: STARTX image to Quay
+run-name: STARTX image to Quay
+
+on:
+  push:
+    branches: [devel]
+    paths:
+      - src/backend/**
+      - deploy/python-uv/**
+      - src/helm/messages/Chart.yaml
+      - .github/workflows/startx-images-quay.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: startx-image-quay
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'startxfr/lsn-messages'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Version
+        id: ver
+        run: |
+          # ADR-0017: <upstream version>-startx.<run number>, the run number only grows. The upstream version is the appVersion of the chart.
+          base="$(yq -r .appVersion src/helm/messages/Chart.yaml)"
+          echo "version=${base}-startx.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - name: Build the base and the backend
+        run: |
+          docker build -t messages-python-uv:local deploy/python-uv
+          docker build --target runtime-prod --build-arg PYTHON_UV_IMAGE=messages-python-uv:local \
+            --label "org.opencontainers.image.source=https://github.com/startxfr/lsn-messages" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.version=${{ steps.ver.outputs.version }}" \
+            -t "messages-backend:${{ steps.ver.outputs.version }}" src/backend
+
+      - name: Push to Quay
+        env:
+          QUAY_USERNAME: ${{ vars.QUAY_USERNAME }}
+          QUAY_NAMESPACE: ${{ vars.QUAY_NAMESPACE }}
+          QUAY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}
+        run: |
+          ref="quay.io/${QUAY_NAMESPACE}/messages-backend:${{ steps.ver.outputs.version }}"
+          printf '%s' "$QUAY_PASSWORD" | docker login quay.io -u "$QUAY_USERNAME" --password-stdin
+          docker tag "messages-backend:${{ steps.ver.outputs.version }}" "$ref"
+          docker push "$ref" 2>&1 | tee push.log
+          digest="$(sed -n 's/^.*digest: \(sha256:[0-9a-f]*\).*$/\1/p' push.log | tail -1)"
+          [ -n "$digest" ] || { echo "no digest: the push did not complete" >&2; exit 1; }
+          {
+            echo "### Messages backend image published"
+            echo "- \`quay.io/${QUAY_NAMESPACE}/messages-backend:${{ steps.ver.outputs.version }}\`"
+            echo "- digest \`${digest}\`"
+            echo "- from \`${GITHUB_SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          docker logout quay.io

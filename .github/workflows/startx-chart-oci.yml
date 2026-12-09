@@ -1,0 +1,63 @@
+# STARTX only (lsn-startx-context ADR-0012, ADR-0015, ADR-0017): publish the Messages chart of the fork's
+# devel branch as an OCI artifact on quay.io/startx_lsn/charts/messages. Never proposed upstream.
+name: STARTX chart to Quay
+run-name: STARTX chart to Quay
+
+on:
+  push:
+    branches: [devel]
+    paths:
+      - src/helm/messages/**
+      - .github/workflows/startx-chart-oci.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash   # bash -eo pipefail: a failed helm push must fail the job, even through tee
+
+concurrency:
+  group: startx-chart-oci
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'startxfr/lsn-messages'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Install Helm
+        uses: azure/setup-helm@dda3372f752e03dde6b3237bc9431cdc2f7a02a2 # v5
+
+      - name: Package
+        id: pkg
+        run: |
+          base="$(yq -r .version src/helm/messages/Chart.yaml)"
+          # ADR-0017: fork charts are <upstream version>-startx.N; N is the run number, so it only grows.
+          version="${base}-startx.${GITHUB_RUN_NUMBER}"
+          helm dependency build src/helm/messages
+          helm lint src/helm/messages
+          helm package src/helm/messages --version "$version" --destination dist
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Push to Quay
+        env:
+          QUAY_USERNAME: ${{ vars.QUAY_USERNAME }}
+          QUAY_NAMESPACE: ${{ vars.QUAY_NAMESPACE }}
+          QUAY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}
+        run: |
+          printf '%s' "$QUAY_PASSWORD" | helm registry login quay.io -u "$QUAY_USERNAME" --password-stdin
+          helm push "dist/messages-${{ steps.pkg.outputs.version }}.tgz" "oci://quay.io/${QUAY_NAMESPACE}/charts" 2>&1 | tee push.log
+          digest="$(sed -n 's/^Digest: //p' push.log)"
+          [ -n "$digest" ] || { echo "no digest: the push did not complete" >&2; exit 1; }
+          {
+            echo "### Messages chart published"
+            echo "- \`oci://quay.io/${QUAY_NAMESPACE}/charts/messages:${{ steps.pkg.outputs.version }}\`"
+            echo "- digest \`${digest}\`"
+            echo "- from \`${GITHUB_SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          helm registry logout quay.io
