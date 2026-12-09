@@ -1,0 +1,101 @@
+{{- $fullName := include "messages.frontend.fullname" . -}}
+{{- $component := "frontend" -}}
+{{- $f := .Values.frontend -}}
+{{- $backend := printf "%s:%v" (include "messages.backend.fullname" .) .Values.backend.service.port -}}
+{{- $env := dict "MESSAGES_FRONTEND_BACKEND_SERVER" $backend "PORT" (toString $f.service.targetPort) -}}
+{{- /* Caddy keeps its state under XDG_*: with an arbitrary UID there is no writable home */ -}}
+{{- $_ := set $env "XDG_CONFIG_HOME" "/tmp/caddy" -}}
+{{- $_ := set $env "XDG_DATA_HOME" "/tmp/caddy" -}}
+{{- $trusted := $f.trustedProxies | default (ternary "private_ranges" "" (eq (include "messages.openshift" .) "true")) -}}
+{{- if $trusted }}{{- $_ := set $env "MESSAGES_FRONTEND_TRUSTED_PROXIES" $trusted -}}{{- end }}
+{{- range $key, $value := ($f.envVars | default dict) }}{{- $_ := set $env $key $value -}}{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullName }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list . $component) | nindent 4 }}
+spec:
+  replicas: {{ $f.replicas }}
+  selector:
+    matchLabels:
+      {{- include "messages.common.selectorLabels" (list . $component) | nindent 6 }}
+  template:
+    metadata:
+      {{- with $f.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "messages.common.selectorLabels" (list . $component) | nindent 8 }}
+    spec:
+      {{- include "messages.imagePullSecrets" . | nindent 6 }}
+      containers:
+        - name: frontend
+          image: {{ include "messages.image" (list . $f.image) | quote }}
+          imagePullPolicy: {{ $f.image.pullPolicy }}
+          env:
+            {{- include "messages.env.transformDict" $env | nindent 12 }}
+          {{- with $f.envFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- $sc := include "messages.securityContext" (list . $f.securityContext) }}
+          {{- if $sc }}
+          securityContext:
+            {{- $sc | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ $f.service.targetPort }}
+              protocol: TCP
+          livenessProbe:
+            {{- include "messages.probe" (dict "probe" $f.probes.liveness "port" "http") | nindent 12 }}
+          readinessProbe:
+            {{- include "messages.probe" (dict "probe" $f.probes.readiness "port" "http") | nindent 12 }}
+          {{- with $f.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      {{- include "messages.placement" (list . $f) | nindent 6 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list . $component) | nindent 4 }}
+  {{- with $f.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: {{ $f.service.port }}
+      targetPort: {{ $f.service.targetPort }}
+      protocol: TCP
+  selector:
+    {{- include "messages.common.selectorLabels" (list . $component) | nindent 4 }}
+{{- if $f.pdb.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $fullName }}
+  namespace: {{ .Release.Namespace | quote }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "messages.common.selectorLabels" (list . $component) | nindent 6 }}
+{{- end }}

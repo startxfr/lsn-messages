@@ -1,0 +1,374 @@
+# Default values of the Messages chart.
+#
+# The chart follows the common values contract of the La Suite charts: `openshift`, `route` next to `ingress`, `oidc.preset`, placement keys on
+# every component, `envVars` / `envFrom`, `existingSecret` for everything that is a secret. Connection details come from plain values or
+# from existing Secrets: nothing secret is generated here (a Helm upgrade must never change the SALT_KEY that encrypts the DKIM keys).
+
+## @param nameOverride Name of the chart in the labels
+nameOverride: ""
+## @param fullnameOverride Prefix of the object names, `<release>-messages` by default
+fullnameOverride: ""
+
+## @param openshift `true`, `false`, or `auto` (on when the cluster serves `route.openshift.io/v1`). When on: Routes in place of the
+## Ingress, no fixed user or group ID (the restricted SCC assigns them), restricted security contexts by default, `HOME=/tmp`,
+## and the Caddy trusted proxies set for the router.
+openshift: auto
+
+## @param host Public host name of the application, without scheme (messages.example.com). Fills the allowed hosts, the CSRF origins and
+## the redirect URLs of the backend, and the host of the Route or Ingress.
+host: ""
+
+## @param imagePullSecrets Names of the pull Secrets of every pod
+imagePullSecrets: []
+
+## @param envVars Environment variables of every pod running the backend image (backend, workers, jobs). A value is a string or a
+## `valueFrom` map (`secretKeyRef`, `configMapKeyRef`). They win over everything the chart derives from the blocks below.
+envVars: {}
+
+## @section Application
+config:
+  ## @param config.configuration Django configuration class (`DJANGO_CONFIGURATION`)
+  configuration: Production
+  ## @param config.technicalDomain Technical mail domain (`MESSAGES_TECHNICAL_DOMAIN`): the MX and SPF records live under it
+  technicalDomain: ""
+  ## @param config.maxIncomingEmailSize Largest inbound message in bytes. Set on the backend (`MAX_INCOMING_EMAIL_SIZE`) and on pymta
+  ## (`PYMTA_MAX_INCOMING_EMAIL_SIZE`): both must agree. Unset keeps the application default.
+  maxIncomingEmailSize: null
+  ## @param config.allowedHosts More host names the backend accepts (the public host and the in-cluster Service names are always added)
+  allowedHosts: []
+
+## @section Secrets of the application
+secrets:
+  ## @param secrets.existingSecret Secret that holds the three application secrets
+  existingSecret: ""
+  keys:
+    ## @param secrets.keys.djangoSecretKey Key of `DJANGO_SECRET_KEY`
+    djangoSecretKey: DJANGO_SECRET_KEY
+    ## @param secrets.keys.mdaApiSecret Key of `MDA_API_SECRET`, shared by the backend and pymta
+    mdaApiSecret: MDA_API_SECRET
+    ## @param secrets.keys.saltKey Key of `SALT_KEY`: encrypts the DKIM keys stored in PostgreSQL, comma separated for a rotation. Lose it and the keys are lost.
+    saltKey: SALT_KEY
+
+## @section PostgreSQL
+database:
+  host: ""
+  port: 5432
+  name: messages
+  user: messages
+  ## @param database.existingSecret Secret that holds the password
+  existingSecret: ""
+  ## @param database.passwordKey Key of the password in that Secret
+  passwordKey: password
+  ## @param database.user from the Secret instead of the value: key of the user name (empty: use `database.user`)
+  userKey: ""
+
+## @section Redis or Valkey (cache and Celery broker)
+redis:
+  ## @param redis.url URL (`redis://host:6379`), used for `REDIS_URL` and `CELERY_BROKER_URL`
+  url: ""
+  ## @param redis.existingSecret Secret that holds the URL when it carries a password
+  existingSecret: ""
+  ## @param redis.urlKey Key of the URL in that Secret
+  urlKey: url
+
+## @section OpenSearch
+opensearch:
+  ## @param opensearch.enabled false turns the search indexing off (`OPENSEARCH_INDEX_THREADS=False`) and removes the index Job
+  enabled: true
+  ## @param opensearch.url URL of the cluster (`OPENSEARCH_URL`), without credentials
+  url: ""
+  ## @param opensearch.existingSecret Secret that holds the URL when it carries the credentials (`https://user:password@host:9200`)
+  existingSecret: ""
+  urlKey: url
+  ## @param opensearch.caSecret Secret that holds the CA of the cluster. Only `caKey` is mounted: the Secret of the opensearch-k8s-operator
+  ## also holds the CA private key, which must never reach the pod.
+  caSecret: ""
+  caKey: ca.crt
+  ## @param opensearch.indexPrefix Prefix of the index name (`OPENSEARCH_INDEX_PREFIX`), used as is: end it with a separator (`tenant_`).
+  ## Empty keeps `messages`. Needs an image that has the setting.
+  indexPrefix: ""
+
+## @section S3 (imports, blobs, exports and media)
+s3:
+  ## @param s3.endpoint Endpoint URL (`https://s3.eu-north-1.amazonaws.com`, `http://minio:9000`)
+  endpoint: ""
+  region: ""
+  ## @param s3.bucket One bucket for the four storages (the keys of each do not collide)
+  bucket: ""
+  ## @param s3.buckets A bucket per storage, when they must differ: imports, blobs, exports, media
+  buckets: {}
+  ## @param s3.domainReplace Public address of the storage, when the browser does not reach the endpoint the backend uses (MinIO in a cluster).
+  ## Not needed on AWS.
+  domainReplace: ""
+  signatureVersion: s3v4
+  ## @param s3.existingSecret Secret with the access key and the secret key
+  existingSecret: ""
+  accessKeyKey: AWS_ACCESS_KEY_ID
+  secretKeyKey: AWS_SECRET_ACCESS_KEY
+
+## @section Authentication
+oidc:
+  ## @param oidc.preset `keycloak`, `proconnect` or `none`. Sets the OIDC endpoints and scopes as defaults below `envVars`.
+  preset: none
+  ## @param oidc.issuer URL of the realm (keycloak) or of the provider (proconnect), as the browser reaches it
+  issuer: ""
+  ## @param oidc.internalIssuer Same, as the pods reach it, when the public address is not reachable or trusted from the cluster
+  internalIssuer: ""
+  clientId: ""
+  existingSecret: ""
+  secretKeys:
+    clientId: clientId
+    clientSecret: clientSecret
+  ## @param oidc.createUser Messages does not create a user at the first login by default, and a first login is then rejected
+  createUser: true
+
+## @section Outbound mail
+smtp:
+  ## @param smtp.mode `relay` (a smarthost) or `direct` (needs outbound IPs with a good reputation: not supported by this chart)
+  mode: relay
+  ## @param smtp.relay.host `host:port` of the smarthost (`MTA_OUT_RELAY_HOST`)
+  relay:
+    host: ""
+    existingSecret: ""
+    usernameKey: username
+    passwordKey: password
+
+## @section Frontend (Caddy and the web application)
+frontend:
+  image:
+    repository: ghcr.io/suitenumerique/messages-frontend
+    tag: "0.10.0"
+    digest: ""
+    pullPolicy: IfNotPresent
+  replicas: 2
+  ## @param frontend.trustedProxies Space separated CIDRs whose `X-Forwarded-For` sets the client IP (`MESSAGES_FRONTEND_TRUSTED_PROXIES`).
+  ## Empty: `private_ranges` when running for OpenShift, no proxy trusted otherwise.
+  trustedProxies: ""
+  envVars: {}
+  envFrom: []
+  service:
+    port: 80
+    targetPort: 8080
+    annotations: {}
+  securityContext: null
+  probes:
+    liveness:
+      path: /__lbheartbeat__
+      initialDelaySeconds: 5
+    readiness:
+      path: /__lbheartbeat__
+      initialDelaySeconds: 5
+  resources: {}
+  pdb:
+    enabled: true
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  priorityClassName: ""
+  serviceAccountName: ""
+  podAnnotations: {}
+
+## @section Backend (Django)
+backend:
+  image:
+    repository: ghcr.io/suitenumerique/messages-backend
+    tag: "0.10.0"
+    digest: ""
+    pullPolicy: IfNotPresent
+  replicas: 2
+  envVars: {}
+  envFrom: []
+  service:
+    port: 80
+    targetPort: 8000
+    annotations: {}
+  securityContext: null
+  probes:
+    liveness:
+      path: /__lbheartbeat__/
+      initialDelaySeconds: 10
+    readiness:
+      path: /__heartbeat__/
+      initialDelaySeconds: 10
+    startup:
+      path: /__lbheartbeat__/
+      failureThreshold: 30
+      periodSeconds: 5
+  resources: {}
+  pdb:
+    enabled: true
+  ## @param backend.hpa Horizontal pod autoscaler (off by default)
+  hpa:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  priorityClassName: ""
+  serviceAccountName: ""
+  podAnnotations: {}
+  ## @param backend.extraVolumes / extraVolumeMounts Volumes added to every pod of the backend image (backend, workers, jobs)
+  extraVolumes: []
+  extraVolumeMounts: []
+
+## @section Celery workers
+workers:
+  ## @param workers.image Same image as the backend, unless set here
+  image: {}
+  envVars: {}
+  envFrom: []
+  securityContext: null
+  ## @param workers.beat The scheduler: exactly one replica, never scaled, replaced rather than rolled
+  beat:
+    enabled: true
+    queues: management
+    concurrency: 1
+    resources: {}
+  ## @param workers.pools Worker pools. Every pool runs with the embedded scheduler disabled. Queues in priority order:
+  ## management, inbound, outbound, default, imports, reindex.
+  pools:
+    default:
+      replicas: 1
+      queues: management,inbound,outbound,default
+      concurrency: 4
+      resources: {}
+    imports:
+      replicas: 1
+      queues: imports
+      concurrency: 2
+      resources: {}
+    reindex:
+      replicas: 1
+      queues: reindex
+      concurrency: 2
+      resources: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  priorityClassName: ""
+  serviceAccountName: ""
+  podAnnotations: {}
+
+## @section Jobs run before the application starts
+jobs:
+  ttlSecondsAfterFinished: 300
+  backoffLimit: 2
+  migrate:
+    enabled: true
+  ## @param jobs.searchIndex Creates the OpenSearch index (idempotent). Only when opensearch.enabled.
+  searchIndex:
+    enabled: true
+  ## @param jobs.superuser Creates an administrator for the Django admin: off by default, with OIDC only nobody needs it
+  superuser:
+    enabled: false
+    existingSecret: ""
+    emailKey: email
+    passwordKey: password
+
+## @section Inbound SMTP (pymta)
+pymta:
+  enabled: true
+  image:
+    repository: ghcr.io/suitenumerique/messages-mta-in-py
+    tag: "0.10.0"
+    digest: ""
+    pullPolicy: IfNotPresent
+  replicas: 2
+  ## @param pymta.hostname Name the server presents in its greeting (`PYMTA_SMTP_HOSTNAME`): the MX name
+  hostname: ""
+  ## @param pymta.maxConcurrentData Messages being received at once (`PYMTA_MAX_CONCURRENT_DATA`). Peak memory is
+  ## maxConcurrentData x maxIncomingEmailSize x 2.2 + 64 MiB: size the memory limit from it.
+  maxConcurrentData: null
+  envVars: {}
+  envFrom: []
+  service:
+    ## @param pymta.service.type `LoadBalancer` exposes the SMTP port; `ClusterIP` keeps it inside the cluster
+    type: LoadBalancer
+    port: 25
+    targetPort: 2525
+    ## @param pymta.service.externalTrafficPolicy `Local` keeps the client address (no PROXY protocol is used)
+    externalTrafficPolicy: Local
+    loadBalancerSourceRanges: []
+    annotations: {}
+  metrics:
+    port: 9100
+    ## @param pymta.metrics.apiKeySecret Secret with the bearer token of /metrics (key `apiKey`); empty: no token
+    apiKeySecret: ""
+  ## @param pymta.tls STARTTLS certificate from cert-manager (a Secret with tls.crt and tls.key, read at start; a renewal rolls the pods)
+  tls:
+    enabled: false
+    issuerRef: {}
+    ## @param pymta.tls.dnsNames Names of the certificate; the MX name by default
+    dnsNames: []
+    ## @param pymta.tls.existingSecret Use this Secret instead of a Certificate of the chart
+    existingSecret: ""
+  ## @param pymta.securityContext pymta writes nothing to disk: a read-only root filesystem and no capability
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+    runAsNonRoot: true
+  resources: {}
+  pdb:
+    enabled: true
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  priorityClassName: ""
+  serviceAccountName: ""
+  podAnnotations: {}
+
+## @section Spam filter (rspamd), optional
+mpa:
+  enabled: false
+  image:
+    repository: docker.io/rspamd/rspamd
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+  replicas: 1
+  envVars: {}
+  resources: {}
+  securityContext: null
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  priorityClassName: ""
+  serviceAccountName: ""
+  podAnnotations: {}
+
+## @section Exposure
+## @param ingress.enabled Expose the application: an Ingress, or a Route when running for OpenShift (`route.*`)
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  hosts: []
+  path: /
+  annotations: {}
+  tls:
+    enabled: true
+    secretName: ""
+    additional: []
+
+route:
+  ## @param route.tls Termination at the router; `edge` needs no Secret
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+  ## @param route.timeout Router timeout (`haproxy.router.openshift.io/timeout`), empty keeps the router default
+  timeout: ""
+  annotations: {}
+
+## @section Monitoring
+serviceMonitor:
+  enabled: false
+  interval: 30s

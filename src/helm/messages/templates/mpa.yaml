@@ -1,0 +1,70 @@
+{{- if .Values.mpa.enabled }}
+{{- $m := .Values.mpa -}}
+{{- $fullName := include "messages.mpa.fullname" . -}}
+{{- $component := "mpa" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullName }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list . $component) | nindent 4 }}
+spec:
+  replicas: {{ $m.replicas }}
+  selector:
+    matchLabels:
+      {{- include "messages.common.selectorLabels" (list . $component) | nindent 6 }}
+  template:
+    metadata:
+      {{- with $m.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "messages.common.selectorLabels" (list . $component) | nindent 8 }}
+    spec:
+      {{- include "messages.imagePullSecrets" . | nindent 6 }}
+      containers:
+        - name: rspamd
+          image: {{ include "messages.image" (list . (dict "repository" $m.image.repository "tag" ($m.image.tag | default "latest") "digest" $m.image.digest)) | quote }}
+          imagePullPolicy: {{ $m.image.pullPolicy }}
+          {{- with $m.envVars }}
+          env:
+            {{- include "messages.env.transformDict" . | nindent 12 }}
+          {{- end }}
+          {{- $sc := include "messages.securityContext" (list . $m.securityContext) }}
+          {{- if $sc }}
+          securityContext:
+            {{- $sc | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 11333
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          {{- with $m.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- include "messages.placement" (list . $m) | nindent 6 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list . $component) | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 11333
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "messages.common.selectorLabels" (list . $component) | nindent 4 }}
+{{- end }}

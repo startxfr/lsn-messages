@@ -1,0 +1,172 @@
+{{- if .Values.pymta.enabled }}
+{{- $p := .Values.pymta -}}
+{{- $fullName := include "messages.pymta.fullname" . -}}
+{{- $component := "pymta" -}}
+{{- $backendUrl := printf "http://%s:%v/api/v1.0/" (include "messages.backend.fullname" .) .Values.backend.service.port -}}
+{{- $env := dict "MDA_API_BASE_URL" $backendUrl "PYMTA_SMTP_BIND_PORT" (toString $p.service.targetPort) "PYMTA_METRICS_BIND_PORT" (toString $p.metrics.port) -}}
+{{- if .Values.secrets.existingSecret }}{{- $_ := set $env "MDA_API_SECRET" (include "messages.secretRef" (list .Values.secrets.existingSecret .Values.secrets.keys.mdaApiSecret) | fromYaml) -}}{{- end }}
+{{- if $p.hostname }}{{- $_ := set $env "PYMTA_SMTP_HOSTNAME" $p.hostname -}}{{- end }}
+{{- if .Values.config.maxIncomingEmailSize }}{{- $_ := set $env "PYMTA_MAX_INCOMING_EMAIL_SIZE" (toString .Values.config.maxIncomingEmailSize) -}}{{- end }}
+{{- if $p.maxConcurrentData }}{{- $_ := set $env "PYMTA_MAX_CONCURRENT_DATA" (toString $p.maxConcurrentData) -}}{{- end }}
+{{- if $p.metrics.apiKeySecret }}{{- $_ := set $env "PYMTA_METRICS_API_KEY" (include "messages.secretRef" (list $p.metrics.apiKeySecret "apiKey") | fromYaml) -}}{{- end }}
+{{- $tlsSecret := $p.tls.existingSecret | default (ternary (printf "%s-tls" $fullName) "" $p.tls.enabled) -}}
+{{- if $tlsSecret }}
+{{- $_ := set $env "PYMTA_TLS_CERT_FILE" "/etc/pymta-tls/tls.crt" -}}
+{{- $_ := set $env "PYMTA_TLS_KEY_FILE" "/etc/pymta-tls/tls.key" -}}
+{{- end }}
+{{- range $key, $value := ($p.envVars | default dict) }}{{- $_ := set $env $key $value -}}{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullName }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list . $component) | nindent 4 }}
+spec:
+  replicas: {{ $p.replicas }}
+  selector:
+    matchLabels:
+      {{- include "messages.common.selectorLabels" (list . $component) | nindent 6 }}
+  template:
+    metadata:
+      {{- if or $p.podAnnotations $tlsSecret }}
+      annotations:
+        {{- with $p.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- /* the certificate is read once at start: a rollout follows its renewal */ -}}
+        {{- if $p.tls.enabled }}
+        messages.startx.fr/tls-secret: {{ $tlsSecret }}
+        {{- end }}
+      {{- end }}
+      labels:
+        {{- include "messages.common.selectorLabels" (list . $component) | nindent 8 }}
+    spec:
+      {{- include "messages.imagePullSecrets" . | nindent 6 }}
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: pymta
+          image: {{ include "messages.image" (list . $p.image) | quote }}
+          imagePullPolicy: {{ $p.image.pullPolicy }}
+          env:
+            {{- include "messages.env.transformDict" $env | nindent 12 }}
+          {{- with $p.envFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- $sc := include "messages.securityContext" (list . $p.securityContext) }}
+          {{- if $sc }}
+          securityContext:
+            {{- $sc | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: smtp
+              containerPort: {{ $p.service.targetPort }}
+              protocol: TCP
+            - name: metrics
+              containerPort: {{ $p.metrics.port }}
+              protocol: TCP
+          livenessProbe:
+            exec:
+              command: ["python", "-m", "pymta.healthcheck"]
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            tcpSocket:
+              port: smtp
+            periodSeconds: 10
+          {{- with $p.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if $tlsSecret }}
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/pymta-tls
+              readOnly: true
+          {{- end }}
+      {{- include "messages.placement" (list . $p) | nindent 6 }}
+      {{- if $tlsSecret }}
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ $tlsSecret }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list . $component) | nindent 4 }}
+  {{- with $p.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $p.service.type }}
+  {{- if eq $p.service.type "LoadBalancer" }}
+  externalTrafficPolicy: {{ $p.service.externalTrafficPolicy }}
+  {{- with $p.service.loadBalancerSourceRanges }}
+  loadBalancerSourceRanges:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- end }}
+  ports:
+    - name: smtp
+      port: {{ $p.service.port }}
+      targetPort: smtp
+      protocol: TCP
+  selector:
+    {{- include "messages.common.selectorLabels" (list . $component) | nindent 4 }}
+{{- /* the metrics port stays off the LoadBalancer: a Service of its own */}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}-metrics
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list . "pymta-metrics") | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: metrics
+      port: {{ $p.metrics.port }}
+      targetPort: metrics
+      protocol: TCP
+  selector:
+    {{- include "messages.common.selectorLabels" (list . $component) | nindent 4 }}
+{{- if $p.pdb.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $fullName }}
+  namespace: {{ .Release.Namespace | quote }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "messages.common.selectorLabels" (list . $component) | nindent 6 }}
+{{- end }}
+{{- if and $p.tls.enabled (not $p.tls.existingSecret) }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $fullName }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list . $component) | nindent 4 }}
+spec:
+  secretName: {{ $tlsSecret }}
+  dnsNames:
+    {{- toYaml ($p.tls.dnsNames | default (ternary (list $p.hostname) (list) (not (empty $p.hostname)))) | nindent 4 }}
+  issuerRef:
+    {{- if not $p.tls.issuerRef }}{{ fail "pymta.tls.issuerRef is required with pymta.tls.enabled" }}{{ end }}
+    {{- toYaml $p.tls.issuerRef | nindent 4 }}
+{{- end }}
+{{- end }}

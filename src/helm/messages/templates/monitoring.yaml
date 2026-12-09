@@ -1,0 +1,16 @@
+{{- if and .Values.serviceMonitor.enabled .Values.pymta.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "messages.pymta.fullname" . }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "messages.common.selectorLabels" (list . "pymta-metrics") | nindent 6 }}
+  endpoints:
+    - port: metrics
+      interval: {{ .Values.serviceMonitor.interval }}
+{{- end }}

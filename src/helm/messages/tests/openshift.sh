@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Checks the chart with `helm template` only (no cluster, no plugin): the `openshift` flag, the pod specs, the environment derived from
+# the values, the jobs, the inbound SMTP server. Same format as the Docs and Drive charts.
+# Usage: src/helm/messages/tests/openshift.sh        (needs helm 3 and python3 with PyYAML)
+set -euo pipefail
+chart="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+fail=0
+ok()  { printf 'ok   %s\n' "$1"; }
+ko()  { printf 'FAIL %s\n' "$1"; fail=1; }
+# count "<description>" "<expected count>" "<pattern>" <helm template args...>
+count() { local desc=$1 want=$2 pat=$3; shift 3
+  local got; got=$(helm template m "$chart" "$@" | grep -cE "$pat" || true)
+  if [ "$got" = "$want" ]; then ok "$desc"; else ko "$desc (want $want, got $got)"; fi; }
+fails() { local desc=$1 pat=$2; shift 2
+  if out=$(helm template m "$chart" "$@" 2>&1); then ko "$desc (rendered)"; elif grep -qE "$pat" <<<"$out"; then ok "$desc"; else ko "$desc ($out)"; fi; }
+
+base=(--set host=m.example.com --set ingress.enabled=true)
+conn=(--set secrets.existingSecret=app --set database.host=pg --set database.existingSecret=pg-app --set redis.url=redis://v:6379
+      --set opensearch.url=https://os:9200 --set s3.endpoint=https://s3.example.com --set s3.region=r --set s3.bucket=b --set s3.existingSecret=s3)
+
+# openshift=false: an Ingress, no Route, no security context unless given
+count "false: Ingress rendered"                 1 '^kind: Ingress$' --set openshift=false "${base[@]}"
+count "false: no Route"                         0 '^kind: Route$'   --set openshift=false "${base[@]}"
+count "false: no securityContext but the one of pymta" 1 'securityContext:' --set openshift=false
+count "false: no HOME"                          0 'name: "HOME"'    --set openshift=false
+count "false: no trusted proxy for Caddy"       0 'MESSAGES_FRONTEND_TRUSTED_PROXIES' --set openshift=false
+count "false: a fixed UID is kept (backend and its two jobs)" 3 'runAsUser: 1000$' --set openshift=false --set backend.securityContext.runAsUser=1000
+# openshift=true
+count "true: no Ingress"                        0 '^kind: Ingress$' --set openshift=true "${base[@]}"
+count "true: one Route to the frontend"         1 '^kind: Route$'   --set openshift=true "${base[@]}"
+count "true: no Route without ingress.enabled" 0 '^kind: Route$'   --set openshift=true --set host=m.example.com
+count "true: no TLS Secret needed"              0 'secretName: .*tls' --set openshift=true "${base[@]}"
+count "true: no fixed user or group"            0 'runAsUser|runAsGroup|fsGroup' --set openshift=true --set backend.securityContext.runAsUser=1000 --set frontend.securityContext.runAsGroup=1000
+count "true: restricted defaults on every container" 10 'runAsNonRoot: true' --set openshift=true --set mpa.enabled=true
+count "true: HOME=/tmp on the pods of the backend image" 7 'name: "HOME"' --set openshift=true
+count "true: Caddy trusts the private ranges"   1 'private_ranges' --set openshift=true
+count "true: a given trusted proxy wins"        1 '10.1.0.0/16' --set openshift=true --set frontend.trustedProxies=10.1.0.0/16
+count "auto: false without the Route API"       0 '^kind: Route$'   "${base[@]}"
+
+# every pod spec: placement, service account, pull secrets; image by digest
+full=(--set backend.priorityClassName=high --set frontend.priorityClassName=high --set workers.priorityClassName=high --set pymta.priorityClassName=high
+      --set backend.serviceAccountName=sa --set frontend.serviceAccountName=sa --set workers.serviceAccountName=sa --set pymta.serviceAccountName=sa)
+pods=$(helm template m "$chart" "${full[@]}" | grep -cE '^ +containers:$' || true)
+got=$(helm template m "$chart" "${full[@]}" | grep -cE 'priorityClassName: high' || true)
+if [ "$pods" = 9 ] && [ "$got" = "$pods" ]; then ok "placement: priorityClassName on all $pods pod specs"; else ko "placement: priorityClassName on $got of $pods pod specs"; fi
+count "image: a digest replaces the tag"        1 'messages-backend@sha256:abc' --set backend.image.digest=sha256:abc --set jobs.migrate.enabled=false --set jobs.searchIndex.enabled=false --set workers.beat.enabled=false --set workers.pools=null
+
+# the pods
+python3 - "$chart" <<'PY' && ok "pods: selectors, beat, workers, jobs, probes" || ko "pods: selectors, beat, workers, jobs, probes"
+import subprocess, sys, yaml
+docs = [d for d in yaml.safe_load_all(subprocess.check_output(["helm", "template", "m", sys.argv[1], "--set", "host=m.example.com"], text=True)) if d]
+by = lambda kind: [d for d in docs if d["kind"] == kind]
+deps = {d["metadata"]["name"]: d for d in by("Deployment")}
+errs = []
+beat = deps["m-messages-worker-beat"]
+if beat["spec"]["replicas"] != 1 or beat["spec"]["strategy"]["type"] != "Recreate": errs.append("beat must be one replica, Recreate")
+cmd = lambda d: d["spec"]["template"]["spec"]["containers"][0]["command"]
+if "--disable-scheduler" in cmd(beat): errs.append("beat must keep the scheduler")
+for name, d in deps.items():
+    if "worker-" in name and "beat" not in name and "--disable-scheduler" not in cmd(d): errs.append(name + " must disable the scheduler")
+# no Service and no PodDisruptionBudget selects a Job pod (the Docs D11 lesson)
+for job in by("Job"):
+    labels = job["spec"]["template"]["metadata"]["labels"]
+    for sel in [s["spec"]["selector"] for s in by("Service")] + [p["spec"]["selector"]["matchLabels"] for p in by("PodDisruptionBudget")]:
+        if all(labels.get(k) == v for k, v in sel.items()): errs.append(job["metadata"]["name"] + " pods match a selector " + str(sel))
+    if job["spec"]["template"]["spec"]["restartPolicy"] != "Never": errs.append("job restart policy")
+# every Service selects one Deployment's pods
+for s in by("Service"):
+    if not any(all(d["spec"]["template"]["metadata"]["labels"].get(k) == v for k, v in s["spec"]["selector"].items()) for d in deps.values()): errs.append(s["metadata"]["name"] + " selects nothing")
+# probes on the web pods
+for n in ("m-messages-backend", "m-messages-frontend"):
+    c = deps[n]["spec"]["template"]["spec"]["containers"][0]
+    if "livenessProbe" not in c or "readinessProbe" not in c: errs.append(n + " probes")
+print("\n".join(errs), file=sys.stderr)
+sys.exit(1 if errs else 0)
+PY
+
+# the environment derived from the values
+count "env: the application secrets come from the Secret" 3 'name: app$' "${conn[@]}" --set pymta.enabled=false --set workers.pools=null --set workers.beat.enabled=false --set jobs.migrate.enabled=false --set jobs.searchIndex.enabled=false --set frontend.replicas=0
+count "env: no index prefix by default"         0 'OPENSEARCH_INDEX_PREFIX'
+count "env: the index prefix reaches every pod of the backend image" 7 'OPENSEARCH_INDEX_PREFIX' --set opensearch.indexPrefix=t1_
+count "env: search off removes the index job"   0 'search-index$' --set opensearch.enabled=false
+count "env: search off sets the switch"         6 'OPENSEARCH_INDEX_THREADS' --set opensearch.enabled=false
+count "env: the CA of the cluster is mounted"   7 'path: ca.crt' --set opensearch.caSecret=os-ca
+count "env: the CA private key is not mounted"  0 'ca.key' --set opensearch.caSecret=os-ca
+count "env: one bucket serves the three message storages" 63 'STORAGE_MESSAGE_(IMPORTS|BLOBS|EXPORTS)_(BUCKET_NAME|ENDPOINT_URL|ACCESS_KEY)' "${conn[@]}"
+count "env: a bucket per storage can differ"    7 'value: "imp"' --set s3.endpoint=https://s3 --set s3.bucket=b --set s3.buckets.imports=imp
+count "env: the allowed hosts hold the Service names" 7 'm-messages-backend.default.svc.cluster.local' --set host=m.example.com
+count "env: the global envVars win over the derived ones" 7 'value: "Staging"' --set envVars.DJANGO_CONFIGURATION=Staging
+count "env: component envVars win over the global ones" 1 'value: "only-backend"' --set envVars.X=g --set backend.envVars.X=only-backend --set jobs.migrate.enabled=false --set jobs.searchIndex.enabled=false --set workers.pools=null --set workers.beat.enabled=false
+oidc=(--set oidc.preset=keycloak --set oidc.issuer=https://kc/realms/r --set oidc.internalIssuer=http://kc/realms/r --set oidc.clientId=m --set oidc.existingSecret=oidc)
+count "oidc: browser endpoints use the issuer"  7 'value: "https://kc/realms/r/protocol/openid-connect/auth"' "${oidc[@]}"
+count "oidc: server endpoints use the internal issuer" 7 'value: "http://kc/realms/r/protocol/openid-connect/token"' "${oidc[@]}"
+count "oidc: first login creates the user"      7 'OIDC_CREATE_USER' "${oidc[@]}"
+count "oidc: proconnect asks eidas1"            7 'eidas1' --set oidc.preset=proconnect --set oidc.issuer=https://pc
+fails "oidc: a preset needs the issuer"         'oidc.issuer is required' --set oidc.preset=keycloak
+fails "oidc: an unknown preset is refused"      'must be keycloak, proconnect or none' --set oidc.preset=nope --set oidc.issuer=x
+count "smtp: the relay is configured"           7 'MTA_OUT_RELAY_HOST' --set smtp.relay.host=smtp.example.com:587
+
+# the inbound SMTP server
+count "pymta: a LoadBalancer with the client address kept" 1 'externalTrafficPolicy: Local'
+count "pymta: the Service of the SMTP port"     1 'port: 25$'
+count "pymta: the metrics are not on the LoadBalancer" 1 '^  name: m-messages-pymta-metrics$'
+count "pymta: calls the backend Service"        1 'value: "http://m-messages-backend:80/api/v1.0/"'
+count "pymta: not rendered when disabled"       0 'pymta' --set pymta.enabled=false
+count "pymta: read-only root filesystem"        1 'readOnlyRootFilesystem: true'
+count "pymta: a ClusterIP when asked"           0 'externalTrafficPolicy' --set pymta.service.type=ClusterIP
+count "pymta: the certificate from cert-manager" 1 '^kind: Certificate$' --set pymta.tls.enabled=true --set pymta.hostname=mx.example.com --set pymta.tls.issuerRef.name=ci
+count "pymta: the certificate and key are separate files" 2 '/etc/pymta-tls/tls\.(crt|key)' --set pymta.tls.enabled=true --set pymta.hostname=mx.example.com --set pymta.tls.issuerRef.name=ci
+count "pymta: a renewal rolls the pods"         1 'messages.startx.fr/tls-secret' --set pymta.tls.enabled=true --set pymta.hostname=mx.example.com --set pymta.tls.issuerRef.name=ci
+fails "pymta: a certificate needs an issuer"    'issuerRef is required' --set pymta.tls.enabled=true --set pymta.hostname=mx.example.com
+count "pymta: the same size limit as the backend" 2 'MAX_INCOMING_EMAIL_SIZE' --set config.maxIncomingEmailSize=36700160 --set pymta.enabled=true --set workers.pools=null --set workers.beat.enabled=false --set jobs.migrate.enabled=false --set jobs.searchIndex.enabled=false
+
+# the spam filter
+count "mpa: off by default"                     0 'rspamd' 
+count "mpa: the backend knows its address"      7 'rspamd_url' --set mpa.enabled=true --set mpa.image.tag=3.12
+# the monitor
+count "monitor: one ServiceMonitor on the metrics Service" 1 '^kind: ServiceMonitor$' --set serviceMonitor.enabled=true
+
+exit $fail

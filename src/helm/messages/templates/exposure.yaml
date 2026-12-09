@@ -1,0 +1,56 @@
+{{- /*
+The whole application is behind the frontend Service: Caddy serves the SPA and proxies /api, /admin and /static to the backend.
+OpenShift: a Route (the router terminates TLS, needs no Secret). Elsewhere: an Ingress.
+*/ -}}
+{{- $frontend := include "messages.frontend.fullname" . -}}
+{{- $hosts := concat (list (.Values.ingress.host | default .Values.host)) .Values.ingress.hosts | compact | uniq -}}
+{{- if include "messages.openshift" . }}
+{{- if .Values.ingress.enabled }}
+{{- range $i, $host := (concat (list (.Values.ingress.host | default .Values.host)) .Values.ingress.hosts | compact | uniq) }}
+{{- $sfx := ternary "" (printf "-h%d" $i) (eq $i 0) }}
+{{ include "messages.route" (dict "root" $ "name" (printf "ui%s" $sfx) "host" $host "path" $.Values.ingress.path "service" $frontend) }}
+{{- end }}
+{{- end }}
+{{- else if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "messages.fullname" . }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- end }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        {{- toYaml $hosts | nindent 8 }}
+      {{- if .Values.ingress.tls.secretName }}
+      secretName: {{ .Values.ingress.tls.secretName }}
+      {{- end }}
+    {{- range .Values.ingress.tls.additional }}
+    - hosts:
+        {{- toYaml .hosts | nindent 8 }}
+      secretName: {{ .secretName }}
+    {{- end }}
+  {{- end }}
+  rules:
+    {{- range $hosts }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          - path: {{ $.Values.ingress.path }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $frontend }}
+                port:
+                  name: http
+    {{- end }}
+{{- end }}

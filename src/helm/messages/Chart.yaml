@@ -1,0 +1,6 @@
+apiVersion: v2
+type: application
+name: messages
+description: La Suite territoriale Messages, a shared webmail (frontend, backend, Celery workers, the inbound SMTP server pymta and an optional spam filter)
+version: 0.1.0
+appVersion: "0.10.0"

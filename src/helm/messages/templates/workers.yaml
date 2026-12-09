@@ -1,0 +1,69 @@
+{{- $w := .Values.workers -}}
+{{- $image := merge (dict) ($w.image | default dict) .Values.backend.image -}}
+{{- /* one Deployment per pool, with the scheduler disabled; plus the beat, a single replica that is replaced rather than rolled */ -}}
+{{- range $pool, $p := $w.pools }}
+{{- $component := printf "worker-%s" $pool }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "%s-worker-%s" (include "messages.fullname" $) $pool | trunc 63 | trimSuffix "-" }}
+  namespace: {{ $.Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list $ $component) | nindent 4 }}
+spec:
+  replicas: {{ $p.replicas }}
+  selector:
+    matchLabels:
+      {{- include "messages.common.selectorLabels" (list $ $component) | nindent 6 }}
+  template:
+    metadata:
+      {{- with $w.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "messages.common.selectorLabels" (list $ $component) | nindent 8 }}
+    spec:
+      {{- include "messages.imagePullSecrets" $ | nindent 6 }}
+      containers:
+        {{- include "messages.backend.container" (dict "root" $ "name" "worker" "image" $image "comp" (merge (dict "resources" $p.resources) $w)
+            "command" (list "python" "worker.py" "--disable-scheduler" (printf "--queues=%s" $p.queues) (printf "--concurrency=%v" $p.concurrency))) | nindent 8 }}
+      {{- include "messages.placement" (list $ $w) | nindent 6 }}
+      volumes:
+        {{- include "messages.backend.volumes" $ | nindent 8 }}
+{{- end }}
+{{- if $w.beat.enabled }}
+{{- $component := "worker-beat" }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "%s-worker-beat" (include "messages.fullname" .) | trunc 63 | trimSuffix "-" }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list . $component) | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "messages.common.selectorLabels" (list . $component) | nindent 6 }}
+  template:
+    metadata:
+      {{- with $w.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "messages.common.selectorLabels" (list . $component) | nindent 8 }}
+    spec:
+      {{- include "messages.imagePullSecrets" . | nindent 6 }}
+      containers:
+        {{- include "messages.backend.container" (dict "root" $ "name" "beat" "image" $image "comp" (merge (dict "resources" $w.beat.resources) $w)
+            "command" (list "python" "worker.py" (printf "--queues=%s" $w.beat.queues) (printf "--concurrency=%v" $w.beat.concurrency))) | nindent 8 }}
+      {{- include "messages.placement" (list . $w) | nindent 6 }}
+      volumes:
+        {{- include "messages.backend.volumes" . | nindent 8 }}
+{{- end }}

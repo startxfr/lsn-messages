@@ -1,0 +1,44 @@
+{{- $b := .Values.backend -}}
+{{- $j := .Values.jobs -}}
+{{- /* Job pods carry a component of their own: no Service, PodDisruptionBudget or monitor selects them */ -}}
+{{- define "messages.job" -}}
+{{- $root := .root -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-%s" (include "messages.backend.fullname" $root) .suffix | trunc 63 | trimSuffix "-" }}
+  namespace: {{ $root.Release.Namespace | quote }}
+  annotations:
+    argocd.argoproj.io/sync-options: Replace=true,Force=true
+  labels:
+    {{- include "messages.common.labels" (list $root .component) | nindent 4 }}
+spec:
+  ttlSecondsAfterFinished: {{ $root.Values.jobs.ttlSecondsAfterFinished }}
+  backoffLimit: {{ $root.Values.jobs.backoffLimit }}
+  template:
+    metadata:
+      labels:
+        {{- include "messages.common.selectorLabels" (list $root .component) | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- include "messages.imagePullSecrets" $root | nindent 6 }}
+      containers:
+        {{- include "messages.backend.container" (dict "root" $root "name" .suffix "image" $root.Values.backend.image "comp" (merge (dict "envVars" (.envVars | default dict)) $root.Values.backend)
+            "command" .command) | nindent 8 }}
+      {{- include "messages.placement" (list $root $root.Values.backend) | nindent 6 }}
+      volumes:
+        {{- include "messages.backend.volumes" $root | nindent 8 }}
+{{- end }}
+{{- if $j.migrate.enabled }}
+---
+{{ include "messages.job" (dict "root" . "suffix" "migrate" "component" "backend-job-migrate" "command" (list "python" "manage.py" "migrate" "--no-input")) }}
+{{- end }}
+{{- if and $j.searchIndex.enabled .Values.opensearch.enabled }}
+---
+{{ include "messages.job" (dict "root" . "suffix" "search-index" "component" "backend-job-search-index" "command" (list "python" "manage.py" "search_index_create")) }}
+{{- end }}
+{{- if and $j.superuser.enabled $j.superuser.existingSecret }}
+---
+{{- $su := dict "SUPERUSER_EMAIL" (dict "secretKeyRef" (dict "name" $j.superuser.existingSecret "key" $j.superuser.emailKey)) "SUPERUSER_PASSWORD" (dict "secretKeyRef" (dict "name" $j.superuser.existingSecret "key" $j.superuser.passwordKey)) }}
+{{ include "messages.job" (dict "root" . "suffix" "createsuperuser" "component" "backend-job-superuser" "envVars" $su "command" (list "sh" "-c" "python manage.py createsuperuser --email \"$SUPERUSER_EMAIL\" --password \"$SUPERUSER_PASSWORD\"")) }}
+{{- end }}

@@ -1,0 +1,90 @@
+{{- $fullName := include "messages.backend.fullname" . -}}
+{{- $component := "backend" -}}
+{{- $b := .Values.backend -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullName }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list . $component) | nindent 4 }}
+spec:
+  {{- if not $b.hpa.enabled }}
+  replicas: {{ $b.replicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "messages.common.selectorLabels" (list . $component) | nindent 6 }}
+  template:
+    metadata:
+      {{- with $b.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "messages.common.selectorLabels" (list . $component) | nindent 8 }}
+    spec:
+      {{- include "messages.imagePullSecrets" . | nindent 6 }}
+      containers:
+        {{- include "messages.backend.container" (dict "root" $ "name" "backend" "image" $b.image "comp" $b
+            "ports" (list (dict "name" "http" "containerPort" $b.service.targetPort "protocol" "TCP"))
+            "probes" (dict "port" "http" "liveness" $b.probes.liveness "readiness" $b.probes.readiness "startup" $b.probes.startup)) | nindent 8 }}
+      {{- include "messages.placement" (list . $b) | nindent 6 }}
+      volumes:
+        {{- include "messages.backend.volumes" . | nindent 8 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list . $component) | nindent 4 }}
+  {{- with $b.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: {{ $b.service.port }}
+      targetPort: {{ $b.service.targetPort }}
+      protocol: TCP
+  selector:
+    {{- include "messages.common.selectorLabels" (list . $component) | nindent 4 }}
+{{- if $b.pdb.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $fullName }}
+  namespace: {{ .Release.Namespace | quote }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "messages.common.selectorLabels" (list . $component) | nindent 6 }}
+{{- end }}
+{{- if $b.hpa.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $fullName }}
+  namespace: {{ .Release.Namespace | quote }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $fullName }}
+  minReplicas: {{ $b.hpa.minReplicas }}
+  maxReplicas: {{ $b.hpa.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $b.hpa.targetCPUUtilizationPercentage }}
+{{- end }}
