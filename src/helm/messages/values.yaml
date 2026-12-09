@@ -347,18 +347,49 @@ pymta:
   extraVolumes: []
   extraVolumeMounts: []
 
-## @section Spam filter (rspamd), optional
+## @section Spam filter (rspamd, with its own Valkey and unbound), optional
+## Stock images only: rspamd runs under an arbitrary user ID with a read-only root filesystem, its configuration is a ConfigMap. No antivirus (wave 3).
 mpa:
   enabled: false
   image:
     repository: docker.io/rspamd/rspamd
-    tag: ""
+    tag: "4.3.2"
     digest: ""
     pullPolicy: IfNotPresent
   replicas: 1
+  ## @param mpa.config More rspamd configuration files, name to content, mounted in `/etc/rspamd/local.d` (they replace the ones of the chart with the same name:
+  ## logging.inc, options.inc, worker-normal.inc, redis.conf)
+  config: {}
+  ## @param mpa.valkey State of rspamd (bayes, history, rate limits). Without it rspamd runs stateless.
+  valkey:
+    enabled: true
+    image:
+      repository: docker.io/valkey/valkey
+      tag: 8.1-alpine
+      digest: ""
+      pullPolicy: IfNotPresent
+    persistence:
+      enabled: false
+      size: 1Gi
+      storageClass: ""
+    resources: {}
+  ## @param mpa.unbound A resolver of its own for the DNS lists: the cluster DNS forwards to a public resolver that the lists refuse
+  unbound:
+    enabled: true
+    image:
+      repository: docker.io/alpinelinux/unbound
+      tag: latest
+      digest: ""
+      pullPolicy: IfNotPresent
+    resources: {}
   envVars: {}
   resources: {}
-  securityContext: null
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+    runAsNonRoot: true
   nodeSelector: {}
   tolerations: []
   affinity: {}
@@ -366,7 +397,6 @@ mpa:
   priorityClassName: ""
   serviceAccountName: ""
   podAnnotations: {}
-  ## @param mpa.extraVolumes / extraVolumeMounts Volumes (any Kubernetes volume source, rendered as given) and mounts added to the pods of this component
   extraVolumes: []
   extraVolumeMounts: []
 

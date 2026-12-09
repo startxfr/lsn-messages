@@ -31,7 +31,7 @@ count "true: one Route to the frontend"         1 '^kind: Route$'   --set opensh
 count "true: no Route without ingress.enabled" 0 '^kind: Route$'   --set openshift=true --set host=m.example.com
 count "true: no TLS Secret needed"              0 'secretName: .*tls' --set openshift=true "${base[@]}"
 count "true: no fixed user or group"            0 'runAsUser|runAsGroup|fsGroup' --set openshift=true --set backend.securityContext.runAsUser=1000 --set frontend.securityContext.runAsGroup=1000
-count "true: restricted defaults on every container" 10 'runAsNonRoot: true' --set openshift=true --set mpa.enabled=true
+count "true: restricted defaults on every container" 12 'runAsNonRoot: true' --set openshift=true --set mpa.enabled=true
 count "true: HOME=/tmp on the pods of the backend image" 7 'name: "HOME"' --set openshift=true
 count "true: Caddy trusts the private ranges"   1 'private_ranges' --set openshift=true
 count "true: a given trusted proxy wins"        1 '10.1.0.0/16' --set openshift=true --set frontend.trustedProxies=10.1.0.0/16
@@ -89,7 +89,7 @@ docs = [d for d in yaml.safe_load_all(subprocess.check_output(args, text=True)) 
 want = {v["name"]: {k: x for k, x in v.items() if k != "name"} for v in json.loads(vols)}
 errs, seen = [], 0
 for d in docs:
-    if d["kind"] not in ("Deployment", "Job"): continue
+    if d["kind"] not in ("Deployment", "Job") or d["metadata"]["name"].endswith(("-valkey", "-unbound")): continue
     spec = d["spec"]["template"]["spec"]; seen += 1
     have = {v["name"]: {k: x for k, x in v.items() if k != "name"} for v in spec.get("volumes", [])}
     for n, v in want.items():
@@ -147,7 +147,18 @@ fails "pymta: a certificate needs an issuer"    'issuerRef is required' --set py
 count "pymta: the same size limit as the backend" 2 'MAX_INCOMING_EMAIL_SIZE' --set config.maxIncomingEmailSize=36700160 --set pymta.enabled=true --set workers.pools=null --set workers.beat.enabled=false --set jobs.migrate.enabled=false --set jobs.searchIndex.enabled=false
 
 # the spam filter
-count "mpa: off by default"                     0 'rspamd' 
+count "mpa: off by default"                     0 'rspamd'
+mpa=(--set mpa.enabled=true)
+count "mpa: rspamd, its Valkey and its resolver"  5 '^  name: m-messages-mpa-(valkey|unbound)$' "${mpa[@]}"
+count "mpa: rspamd listens on all addresses"    1 'bind_socket = "\*:11333";' "${mpa[@]}"
+count "mpa: the state goes to its own Valkey"   1 'servers = "m-messages-mpa-valkey:6379";' "${mpa[@]}"
+count "mpa: the DNS lists go to its own resolver" 1 'nameserver = \["m-messages-mpa-unbound:53"\];' "${mpa[@]}"
+count "mpa: no Valkey when switched off"        0 'm-messages-mpa-valkey:6379' "${mpa[@]}" --set mpa.valkey.enabled=false
+count "mpa: no resolver when switched off"      0 'nameserver' "${mpa[@]}" --set mpa.unbound.enabled=false
+count "mpa: a file of mpa.config replaces the chart's" 1 'level = "debug";' "${mpa[@]}" --set-json 'mpa.config={"logging.inc":"level = \"debug\";\n"}'
+count "mpa: a change of configuration rolls the pod" 1 'checksum/config:' "${mpa[@]}"
+count "mpa: the root filesystem is read only"   3 'readOnlyRootFilesystem: true' "${mpa[@]}" --set pymta.enabled=false
+count "mpa: the volumes rspamd writes to"       3 'mountPath: /(var/lib/rspamd|run/rspamd|etc/rspamd/local.d)\}' "${mpa[@]}" --set mpa.valkey.enabled=false --set mpa.unbound.enabled=false
 count "mpa: the backend knows its address"      7 'rspamd_url' --set mpa.enabled=true --set mpa.image.tag=3.12
 # the monitor
 count "monitor: one ServiceMonitor on the metrics Service" 1 '^kind: ServiceMonitor$' --set serviceMonitor.enabled=true

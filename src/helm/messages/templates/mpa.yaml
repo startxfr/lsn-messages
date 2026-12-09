@@ -1,32 +1,56 @@
 {{- if .Values.mpa.enabled }}
 {{- $m := .Values.mpa -}}
 {{- $fullName := include "messages.mpa.fullname" . -}}
-{{- $component := "mpa" -}}
+{{- $valkey := printf "%s-valkey" $fullName -}}
+{{- $unbound := printf "%s-unbound" $fullName -}}
+{{- /* rspamd configuration: what the chart needs, then what mpa.config adds or replaces */ -}}
+{{- $files := dict -}}
+{{- $_ := set $files "logging.inc" "type = \"console\";\nlevel = \"info\";\n" -}}
+{{- $options := "pidfile = \"/tmp/rspamd.pid\";\n" -}}
+{{- if $m.unbound.enabled }}{{- $options = printf "%sdns {\n  nameserver = [\"%s:53\"];\n}\n" $options $unbound -}}{{- end }}
+{{- $_ := set $files "options.inc" $options -}}
+{{- $_ := set $files "worker-normal.inc" "bind_socket = \"*:11333\";\n" -}}
+{{- if $m.valkey.enabled }}{{- $_ := set $files "redis.conf" (printf "servers = \"%s:6379\";\n" $valkey) -}}{{- end }}
+{{- range $name, $content := ($m.config | default dict) }}{{- $_ := set $files $name $content -}}{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullName }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list . "mpa") | nindent 4 }}
+data:
+  {{- range $name, $content := $files }}
+  {{ $name }}: |
+    {{- $content | nindent 4 }}
+  {{- end }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $fullName }}
   namespace: {{ .Release.Namespace | quote }}
   labels:
-    {{- include "messages.common.labels" (list . $component) | nindent 4 }}
+    {{- include "messages.common.labels" (list . "mpa") | nindent 4 }}
 spec:
   replicas: {{ $m.replicas }}
   selector:
     matchLabels:
-      {{- include "messages.common.selectorLabels" (list . $component) | nindent 6 }}
+      {{- include "messages.common.selectorLabels" (list . "mpa") | nindent 6 }}
   template:
     metadata:
-      {{- with $m.podAnnotations }}
       annotations:
+        checksum/config: {{ toYaml $files | sha256sum }}
+        {{- with $m.podAnnotations }}
         {{- toYaml . | nindent 8 }}
-      {{- end }}
+        {{- end }}
       labels:
-        {{- include "messages.common.selectorLabels" (list . $component) | nindent 8 }}
+        {{- include "messages.common.selectorLabels" (list . "mpa") | nindent 8 }}
     spec:
       {{- include "messages.imagePullSecrets" . | nindent 6 }}
       containers:
         - name: rspamd
-          image: {{ include "messages.image" (list . (dict "repository" $m.image.repository "tag" ($m.image.tag | default "latest") "digest" $m.image.digest)) | quote }}
+          image: {{ include "messages.image" (list . (dict "repository" $m.image.repository "tag" $m.image.tag "digest" $m.image.digest)) | quote }}
           imagePullPolicy: {{ $m.image.pullPolicy }}
           {{- with $m.envVars }}
           env:
@@ -45,19 +69,34 @@ spec:
             tcpSocket:
               port: http
             periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
           {{- with $m.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- with $m.extraVolumeMounts }}
           volumeMounts:
+            - {name: config, mountPath: /etc/rspamd/local.d}
+            - {name: state, mountPath: /var/lib/rspamd}
+            - {name: run, mountPath: /run/rspamd}
+            - {name: tmp, mountPath: /tmp}
+            {{- with $m.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
-          {{- end }}
+            {{- end }}
       {{- include "messages.placement" (list . $m) | nindent 6 }}
-      {{- with $m.extraVolumes }}
       volumes:
+        - name: config
+          configMap:
+            name: {{ $fullName }}
+        - {name: state, emptyDir: {}}
+        - {name: run, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+        {{- with $m.extraVolumes }}
         {{- toYaml . | nindent 8 }}
-      {{- end }}
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -65,7 +104,7 @@ metadata:
   name: {{ $fullName }}
   namespace: {{ .Release.Namespace | quote }}
   labels:
-    {{- include "messages.common.labels" (list . $component) | nindent 4 }}
+    {{- include "messages.common.labels" (list . "mpa") | nindent 4 }}
 spec:
   type: ClusterIP
   ports:
@@ -74,5 +113,180 @@ spec:
       targetPort: http
       protocol: TCP
   selector:
-    {{- include "messages.common.selectorLabels" (list . $component) | nindent 4 }}
+    {{- include "messages.common.selectorLabels" (list . "mpa") | nindent 4 }}
+{{- if $m.valkey.enabled }}
+{{- $v := $m.valkey }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $valkey }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list . "mpa-valkey") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "messages.common.selectorLabels" (list . "mpa-valkey") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "messages.common.selectorLabels" (list . "mpa-valkey") | nindent 8 }}
+    spec:
+      {{- include "messages.imagePullSecrets" . | nindent 6 }}
+      containers:
+        - name: valkey
+          image: {{ include "messages.image" (list . (dict "repository" $v.image.repository "tag" $v.image.tag "digest" $v.image.digest)) | quote }}
+          imagePullPolicy: {{ $v.image.pullPolicy }}
+          args: [valkey-server, --dir, /data, --save, "", --appendonly, {{ ternary "yes" "no" $v.persistence.enabled | quote }}]
+          {{- $sc := include "messages.securityContext" (list . $m.securityContext) }}
+          {{- if $sc }}
+          securityContext:
+            {{- $sc | nindent 12 }}
+          {{- end }}
+          ports:
+            - {name: valkey, containerPort: 6379}
+          readinessProbe:
+            tcpSocket: {port: valkey}
+          {{- with $v.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      {{- include "messages.placement" (list . $m) | nindent 6 }}
+      volumes:
+        - name: data
+          {{- if $v.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ $valkey }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $valkey }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list . "mpa-valkey") | nindent 4 }}
+spec:
+  ports:
+    - {name: valkey, port: 6379, targetPort: valkey}
+  selector:
+    {{- include "messages.common.selectorLabels" (list . "mpa-valkey") | nindent 4 }}
+{{- if $v.persistence.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $valkey }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list . "mpa-valkey") | nindent 4 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $v.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $v.persistence.size }}
+{{- end }}
+{{- end }}
+{{- if $m.unbound.enabled }}
+{{- $u := $m.unbound }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $unbound }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list . "mpa-unbound") | nindent 4 }}
+data:
+  unbound.conf: |
+    # recursive resolver for the DNS lists of rspamd, reachable inside the cluster only; no user, no chroot: it runs under an arbitrary user ID
+    server:
+      interface: 0.0.0.0
+      port: 53
+      access-control: 10.0.0.0/8 allow
+      access-control: 172.16.0.0/12 allow
+      access-control: 192.168.0.0/16 allow
+      username: ""
+      chroot: ""
+      directory: "/tmp"
+      pidfile: ""
+      use-syslog: no
+      logfile: ""
+      verbosity: 1
+      do-ip6: no
+      hide-identity: yes
+      hide-version: yes
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $unbound }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list . "mpa-unbound") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "messages.common.selectorLabels" (list . "mpa-unbound") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "messages.common.selectorLabels" (list . "mpa-unbound") | nindent 8 }}
+    spec:
+      {{- include "messages.imagePullSecrets" . | nindent 6 }}
+      containers:
+        - name: unbound
+          image: {{ include "messages.image" (list . (dict "repository" $u.image.repository "tag" $u.image.tag "digest" $u.image.digest)) | quote }}
+          imagePullPolicy: {{ $u.image.pullPolicy }}
+          command: [unbound, -d, -c, /etc/unbound/unbound.conf]
+          {{- $sc := include "messages.securityContext" (list . $m.securityContext) }}
+          {{- if $sc }}
+          securityContext:
+            {{- $sc | nindent 12 }}
+          {{- end }}
+          ports:
+            - {name: dns, containerPort: 53, protocol: UDP}
+            - {name: dns-tcp, containerPort: 53, protocol: TCP}
+          readinessProbe:
+            tcpSocket: {port: dns-tcp}
+          {{- with $u.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/unbound/unbound.conf, subPath: unbound.conf}
+            - {name: tmp, mountPath: /tmp}
+      {{- include "messages.placement" (list . $m) | nindent 6 }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $unbound }}
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $unbound }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list . "mpa-unbound") | nindent 4 }}
+spec:
+  ports:
+    - {name: dns, port: 53, targetPort: dns, protocol: UDP}
+    - {name: dns-tcp, port: 53, targetPort: dns-tcp, protocol: TCP}
+  selector:
+    {{- include "messages.common.selectorLabels" (list . "mpa-unbound") | nindent 4 }}
+{{- end }}
 {{- end }}
