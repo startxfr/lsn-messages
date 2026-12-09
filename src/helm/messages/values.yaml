@@ -124,12 +124,16 @@ oidc:
 
 ## @section Outbound mail
 smtp:
-  ## @param smtp.mode `relay` (a smarthost) or `direct` (needs outbound IPs with a good reputation: not supported by this chart)
+  ## @param smtp.mode `relay` (an authenticated SMTP relay, STARTTLS on 587) or `direct` (needs outbound IPs with a good reputation: not supported by this chart)
   mode: relay
-  ## @param smtp.relay.host `host:port` of the smarthost (`MTA_OUT_RELAY_HOST`)
+  ## @param smtp.tlsSecurityLevel `none`, `may` (opportunistic, no certificate check) or `secure` (mandatory STARTTLS, CA chain and host name checked). Empty keeps the application default (`may`).
+  tlsSecurityLevel: ""
   relay:
+    ## @param smtp.relay.host `host:port` of the relay (`MTA_OUT_RELAY_HOST`), when it is not in the Secret
     host: ""
+    ## @param smtp.relay.existingSecret Secret with the relay settings: `host:port`, user name and password
     existingSecret: ""
+    hostKey: ""
     usernameKey: username
     passwordKey: password
 

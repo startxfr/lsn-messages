@@ -100,6 +100,10 @@ count "oidc: proconnect asks eidas1"            7 'eidas1' --set oidc.preset=pro
 fails "oidc: a preset needs the issuer"         'oidc.issuer is required' --set oidc.preset=keycloak
 fails "oidc: an unknown preset is refused"      'must be keycloak, proconnect or none' --set oidc.preset=nope --set oidc.issuer=x
 count "smtp: the relay is configured"           7 'MTA_OUT_RELAY_HOST' --set smtp.relay.host=smtp.example.com:587
+count "smtp: the relay host can come from the Secret" 7 'key: host$' --set smtp.relay.existingSecret=relay --set smtp.relay.hostKey=host
+count "smtp: the relay credentials come from the Secret" 21 'name: relay$' --set smtp.relay.existingSecret=relay --set smtp.relay.hostKey=host
+count "smtp: the TLS level is set"              7 'value: "secure"' --set smtp.relay.host=h:587 --set smtp.tlsSecurityLevel=secure
+count "smtp: no relay without settings"         0 'MTA_OUT' 
 
 # the inbound SMTP server
 count "pymta: a LoadBalancer with the client address kept" 1 'externalTrafficPolicy: Local'

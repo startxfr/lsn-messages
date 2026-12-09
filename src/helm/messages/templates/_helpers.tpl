@@ -261,13 +261,19 @@ what the chart derives from the values, `envVars`, then the `envVars` of the com
 {{- end }}
 {{- if $oidc.createUser }}{{- $_ := set $e "OIDC_CREATE_USER" "true" -}}{{- end }}
 {{- /* outbound mail */ -}}
-{{- if and (eq $v.smtp.mode "relay") $v.smtp.relay.host }}
+{{- $relay := $v.smtp.relay -}}
+{{- if and (eq $v.smtp.mode "relay") (or $relay.host $relay.existingSecret) }}
 {{- $_ := set $e "MTA_OUT_MODE" "relay" -}}
-{{- $_ := set $e "MTA_OUT_RELAY_HOST" $v.smtp.relay.host -}}
-{{- if $v.smtp.relay.existingSecret }}
-{{- $_ := set $e "MTA_OUT_RELAY_USERNAME" (include "messages.secretRef" (list $v.smtp.relay.existingSecret $v.smtp.relay.usernameKey) | fromYaml) -}}
-{{- $_ := set $e "MTA_OUT_RELAY_PASSWORD" (include "messages.secretRef" (list $v.smtp.relay.existingSecret $v.smtp.relay.passwordKey) | fromYaml) -}}
+{{- if and $relay.existingSecret $relay.hostKey }}
+{{- $_ := set $e "MTA_OUT_RELAY_HOST" (include "messages.secretRef" (list $relay.existingSecret $relay.hostKey) | fromYaml) -}}
+{{- else }}
+{{- $_ := set $e "MTA_OUT_RELAY_HOST" $relay.host -}}
 {{- end }}
+{{- if $relay.existingSecret }}
+{{- $_ := set $e "MTA_OUT_RELAY_USERNAME" (include "messages.secretRef" (list $relay.existingSecret $relay.usernameKey) | fromYaml) -}}
+{{- $_ := set $e "MTA_OUT_RELAY_PASSWORD" (include "messages.secretRef" (list $relay.existingSecret $relay.passwordKey) | fromYaml) -}}
+{{- end }}
+{{- if $v.smtp.tlsSecurityLevel }}{{- $_ := set $e "MTA_OUT_SMTP_TLS_SECURITY_LEVEL" $v.smtp.tlsSecurityLevel -}}{{- end }}
 {{- end }}
 {{- /* spam filter */ -}}
 {{- if $v.mpa.enabled }}
