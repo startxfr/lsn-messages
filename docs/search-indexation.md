@@ -320,6 +320,7 @@ table; the indexation-specific variables are:
 | `OPENSEARCH_BULK_MAX_BYTES` | `52428800` (50 MiB) | Flush threshold (bytes) for bulk payloads. Keep well under the server `http.max_content_length`. |
 | `OPENSEARCH_INDEX_THREADS` | `True` | Master switch. When `False`, all signal handlers, bulk tasks and delete tasks short-circuit. |
 | `OPENSEARCH_CA_CERTS` | `None` | Path to a CA bundle for TLS verification. |
+| `OPENSEARCH_INDEX_PREFIX` | `""` | Prefix of the index name: the index is `<prefix>messages`, or `messages` when the prefix is empty. The prefix is used as is, no separator is added: end it with one, for example `tenant-a_`, so that one prefix is never the start of another. Set a different lowercase prefix on each instance that shares an OpenSearch cluster, and give each a role limited to `<prefix>*`. Changing it on a running instance points to a new, empty index: run `make search-index` afterwards. |
 | `SEARCH_REINDEX_TASKS_INTERVAL` | `30` | Seconds between Celery Beat runs of `process_pending_reindex_task`. |
 
 Tuning guidance:

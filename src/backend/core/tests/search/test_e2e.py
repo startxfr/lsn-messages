@@ -5,6 +5,7 @@ import time
 from unittest.mock import patch
 
 from django.conf import settings
+from django.test import override_settings
 from django.urls import reverse
 
 import pytest
@@ -28,7 +29,7 @@ from core.services.search import (
 )
 from core.services.search.coalescer import process_pending_reindex
 from core.services.search.index import reindex_bulk_threads
-from core.services.search.mapping import MESSAGE_INDEX
+from core.services.search.mapping import get_message_index
 
 
 @pytest.fixture(name="setup_search")
@@ -97,7 +98,7 @@ def fixture_wait_for_indexing():
         es = get_opensearch_client()
         for _ in range(max_retries):
             try:
-                es.indices.refresh(index=MESSAGE_INDEX)
+                es.indices.refresh(index=get_message_index())
                 return True
             # pylint: disable=broad-exception-caught
             except Exception:
@@ -195,6 +196,35 @@ class TestSearchE2E:
         thread_ids = [t["id"] for t in response.data["results"]]
         assert str(thread.id) in thread_ids
 
+    def test_instances_with_another_index_prefix_do_not_see_each_other(
+        self, setup_search, api_client, test_url, create_test_thread
+    ):
+        """Two instances that share one OpenSearch cluster keep separate indices."""
+        thread, _ = create_test_thread(subject="Quarterly Budget")
+
+        # The default instance finds its thread
+        response = api_client.get(f"{test_url}?search=Quarterly")
+        assert response.status_code == 200
+        assert str(thread.id) in [t["id"] for t in response.data["results"]]
+
+        # An instance with another prefix has its own, empty, index
+        with override_settings(OPENSEARCH_INDEX_PREFIX="other_"):
+            assert get_message_index().startswith("other_messages")
+            create_index_if_not_exists()
+            try:
+                es = get_opensearch_client()
+                es.indices.refresh(index=get_message_index())
+                response = api_client.get(f"{test_url}?search=Quarterly")
+                assert response.status_code == 200
+                assert response.data["results"] == []
+            finally:
+                delete_index()
+
+        # The first index is untouched
+        assert get_opensearch_client().indices.exists(index=get_message_index())
+        response = api_client.get(f"{test_url}?search=Quarterly")
+        assert str(thread.id) in [t["id"] for t in response.data["results"]]
+
     def test_search_thread_by_message_content(
         self, setup_search, api_client, test_url, create_test_thread
     ):
@@ -282,7 +312,7 @@ class TestSearchE2E:
         es = get_opensearch_client()
         # pylint: disable-next=unexpected-keyword-arg
         assert es.exists(
-            index=MESSAGE_INDEX, id=failing_message_id, routing=str(thread.id)
+            index=get_message_index(), id=failing_message_id, routing=str(thread.id)
         ), "Message doc was purged despite its DB row still existing"
 
     def test_delete_message_removes_only_that_doc_from_index(
@@ -334,24 +364,24 @@ class TestSearchE2E:
         kept_id = str(kept_message.id)
 
         # Sanity: parent + both children visible before the delete.
-        assert es.exists(index=MESSAGE_INDEX, id=thread_id)
+        assert es.exists(index=get_message_index(), id=thread_id)
         # pylint: disable-next=unexpected-keyword-arg
-        assert es.exists(index=MESSAGE_INDEX, id=deleted_id, routing=thread_id)
+        assert es.exists(index=get_message_index(), id=deleted_id, routing=thread_id)
         # pylint: disable-next=unexpected-keyword-arg
-        assert es.exists(index=MESSAGE_INDEX, id=kept_id, routing=thread_id)
+        assert es.exists(index=get_message_index(), id=kept_id, routing=thread_id)
 
         deleted_message.delete()
         wait_for_indexing()
 
         # pylint: disable-next=unexpected-keyword-arg
-        assert not es.exists(index=MESSAGE_INDEX, id=deleted_id, routing=thread_id), (
-            "Deleted message doc should be gone after the bulk delete pass"
-        )
+        assert not es.exists(
+            index=get_message_index(), id=deleted_id, routing=thread_id
+        ), "Deleted message doc should be gone after the bulk delete pass"
         # pylint: disable-next=unexpected-keyword-arg
-        assert es.exists(index=MESSAGE_INDEX, id=kept_id, routing=thread_id), (
+        assert es.exists(index=get_message_index(), id=kept_id, routing=thread_id), (
             "Sibling message doc must not be touched"
         )
-        assert es.exists(index=MESSAGE_INDEX, id=thread_id), (
+        assert es.exists(index=get_message_index(), id=thread_id), (
             "Parent thread doc must not be touched"
         )
 
@@ -406,26 +436,26 @@ class TestSearchE2E:
         first_id = str(first_message.id)
         second_id = str(second_message.id)
 
-        assert es.exists(index=MESSAGE_INDEX, id=thread_id)
+        assert es.exists(index=get_message_index(), id=thread_id)
         # pylint: disable-next=unexpected-keyword-arg
-        assert es.exists(index=MESSAGE_INDEX, id=first_id, routing=thread_id)
+        assert es.exists(index=get_message_index(), id=first_id, routing=thread_id)
         # pylint: disable-next=unexpected-keyword-arg
-        assert es.exists(index=MESSAGE_INDEX, id=second_id, routing=thread_id)
+        assert es.exists(index=get_message_index(), id=second_id, routing=thread_id)
 
         thread.delete()
         wait_for_indexing()
 
-        assert not es.exists(index=MESSAGE_INDEX, id=thread_id), (
+        assert not es.exists(index=get_message_index(), id=thread_id), (
             "Parent thread doc should be gone"
         )
         # pylint: disable-next=unexpected-keyword-arg
-        assert not es.exists(index=MESSAGE_INDEX, id=first_id, routing=thread_id), (
-            "First child message doc should be swept by cascaded post_delete"
-        )
+        assert not es.exists(
+            index=get_message_index(), id=first_id, routing=thread_id
+        ), "First child message doc should be swept by cascaded post_delete"
         # pylint: disable-next=unexpected-keyword-arg
-        assert not es.exists(index=MESSAGE_INDEX, id=second_id, routing=thread_id), (
-            "Second child message doc should be swept by cascaded post_delete"
-        )
+        assert not es.exists(
+            index=get_message_index(), id=second_id, routing=thread_id
+        ), "Second child message doc should be swept by cascaded post_delete"
 
     def test_multiple_threads_in_search_results(
         self,

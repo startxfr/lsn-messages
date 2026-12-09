@@ -121,6 +121,12 @@ class Base(Configuration):
     OPENSEARCH_CA_CERTS = values.Value(
         None, environ_name="OPENSEARCH_CA_CERTS", environ_prefix=None
     )
+    # Prefix of the index name (`<prefix>messages`), so that several instances can
+    # share one OpenSearch cluster. Used as is: lowercase, no spaces, ending with a
+    # separator (`tenant-a_`). Empty keeps `messages`.
+    OPENSEARCH_INDEX_PREFIX = values.Value(
+        "", environ_name="OPENSEARCH_INDEX_PREFIX", environ_prefix=None
+    )
     # Interval (seconds) at which the Celery Beat task drains the Redis
     # coalescing buffers (reindex + delete) and enqueues bulk thread tasks.
     # Longer intervals reduce Celery/OpenSearch load at the cost of search

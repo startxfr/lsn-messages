@@ -18,7 +18,7 @@ from core.services.search.exceptions import (
     RETRYABLE_TRANSPORT_STATUS,
     TransientTransportError,
 )
-from core.services.search.mapping import MESSAGE_INDEX, MESSAGE_MAPPING
+from core.services.search.mapping import MESSAGE_MAPPING, get_message_index
 
 logger = logging.getLogger(__name__)
 
@@ -160,9 +160,9 @@ def create_index_if_not_exists():
     """
     es = get_opensearch_client()
 
-    if not _run_request(es.indices.exists, index=MESSAGE_INDEX):
-        _run_request(es.indices.create, index=MESSAGE_INDEX, body=MESSAGE_MAPPING)
-        logger.info("Created OpenSearch index: %s", MESSAGE_INDEX)
+    if not _run_request(es.indices.exists, index=get_message_index()):
+        _run_request(es.indices.create, index=get_message_index(), body=MESSAGE_MAPPING)
+        logger.info("Created OpenSearch index: %s", get_message_index())
     return True
 
 
@@ -188,11 +188,11 @@ def delete_index():
     """Delete the messages index."""
     es = get_opensearch_client()
     try:
-        _run_request(es.indices.delete, index=MESSAGE_INDEX)
-        logger.info("Deleted OpenSearch index: %s", MESSAGE_INDEX)
+        _run_request(es.indices.delete, index=get_message_index())
+        logger.info("Deleted OpenSearch index: %s", get_message_index())
         return True
     except NotFoundError:
-        logger.warning("Index %s not found, nothing to delete", MESSAGE_INDEX)
+        logger.warning("Index %s not found, nothing to delete", get_message_index())
         return False
 
 
@@ -336,7 +336,7 @@ def index_message(message: models.Message, mailbox_ids=None) -> bool:
         # pylint: disable=no-value-for-parameter
         _run_request(
             es.index,
-            index=MESSAGE_INDEX,
+            index=get_message_index(),
             id=str(message.id),
             routing=str(message.thread_id),  # Ensure parent-child routing
             body=doc,
@@ -367,7 +367,9 @@ def update_thread_mailbox_flags(thread: models.Thread) -> bool:
     thread_doc = _build_thread_doc(thread, mailbox_ids, unread_ids, starred_ids)
     try:
         # pylint: disable=no-value-for-parameter
-        _run_request(es.index, index=MESSAGE_INDEX, id=str(thread.id), body=thread_doc)
+        _run_request(
+            es.index, index=get_message_index(), id=str(thread.id), body=thread_doc
+        )
         return True
     except RETRYABLE_EXCEPTIONS:
         raise
@@ -391,7 +393,9 @@ def index_thread(thread: models.Thread) -> bool:
     try:
         # Index thread as parent document
         # pylint: disable=no-value-for-parameter
-        _run_request(es.index, index=MESSAGE_INDEX, id=str(thread.id), body=thread_doc)
+        _run_request(
+            es.index, index=get_message_index(), id=str(thread.id), body=thread_doc
+        )
 
         # Index all messages in the thread
         success = True
@@ -470,7 +474,7 @@ def reindex_bulk_threads(threads_qs, progress_callback=None):
         thread_doc = _build_thread_doc(thread, mailbox_ids, unread_ids, starred_ids)
         actions.append(
             {
-                "_index": MESSAGE_INDEX,
+                "_index": get_message_index(),
                 "_id": thread_id_str,
                 "_source": thread_doc,
             }
@@ -483,7 +487,7 @@ def reindex_bulk_threads(threads_qs, progress_callback=None):
             if doc is not None:
                 actions.append(
                     {
-                        "_index": MESSAGE_INDEX,
+                        "_index": get_message_index(),
                         "_id": str(message.id),
                         "_routing": thread_id_str,
                         "_source": doc,

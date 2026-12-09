@@ -12,14 +12,14 @@ from core.services.search.index import (
     reindex_thread,
     update_thread_mailbox_flags,
 )
-from core.services.search.mapping import MESSAGE_INDEX, MESSAGE_MAPPING
+from core.services.search.mapping import MESSAGE_MAPPING, get_message_index
 from core.services.search.parse import parse_search_query
 from core.services.search.search import search_threads
 
 __all__ = [
     # Mapping
-    "MESSAGE_INDEX",
     "MESSAGE_MAPPING",
+    "get_message_index",
     # Client & Index management
     "get_opensearch_client",
     "create_index_if_not_exists",

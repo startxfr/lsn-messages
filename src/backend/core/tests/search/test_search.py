@@ -38,7 +38,7 @@ from core.services.search.index import (
     _build_thread_doc,
     _compute_unread_starred_from_accesses,
 )
-from core.services.search.mapping import MESSAGE_INDEX
+from core.services.search.mapping import get_message_index
 
 
 @pytest.fixture(name="mock_es_client_search")
@@ -824,8 +824,8 @@ class TestBulkDeleteThreadsTask:
         mock_bulk.assert_called_once()
         actions = mock_bulk.call_args[0][1]
         assert actions == [
-            {"_op_type": "delete", "_index": MESSAGE_INDEX, "_id": "thread-a"},
-            {"_op_type": "delete", "_index": MESSAGE_INDEX, "_id": "thread-b"},
+            {"_op_type": "delete", "_index": get_message_index(), "_id": "thread-a"},
+            {"_op_type": "delete", "_index": get_message_index(), "_id": "thread-b"},
         ]
         # Same timeout / chunk size knobs as the reindex bulk so a deletion
         # storm cannot fall back to opensearch-py defaults (10s).
@@ -926,19 +926,19 @@ class TestBulkDeleteMessagesTask:
         assert actions == [
             {
                 "_op_type": "delete",
-                "_index": MESSAGE_INDEX,
+                "_index": get_message_index(),
                 "_id": "msg-1",
                 "_routing": "thread-a",
             },
             {
                 "_op_type": "delete",
-                "_index": MESSAGE_INDEX,
+                "_index": get_message_index(),
                 "_id": "msg-2",
                 "_routing": "thread-a",
             },
             {
                 "_op_type": "delete",
-                "_index": MESSAGE_INDEX,
+                "_index": get_message_index(),
                 "_id": "msg-3",
                 "_routing": "thread-b",
             },
@@ -976,7 +976,7 @@ class TestBulkDeleteMessagesTask:
         assert actions == [
             {
                 "_op_type": "delete",
-                "_index": MESSAGE_INDEX,
+                "_index": get_message_index(),
                 "_id": "msg-1",
                 "_routing": "thread-a",
             }

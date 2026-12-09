@@ -32,7 +32,7 @@ from core.services.search.index import (
     bulk_delete_documents,
     reindex_bulk_threads,
 )
-from core.services.search.mapping import MESSAGE_INDEX
+from core.services.search.mapping import get_message_index
 
 from messages.celery_app import app as celery_app
 
@@ -310,7 +310,7 @@ def bulk_delete_threads_task(self, thread_ids):
     ensure_index_exists()
 
     actions = [
-        {"_op_type": "delete", "_index": MESSAGE_INDEX, "_id": str(tid)}
+        {"_op_type": "delete", "_index": get_message_index(), "_id": str(tid)}
         for tid in thread_ids
     ]
     bulk_delete_documents(actions)
@@ -356,7 +356,7 @@ def bulk_delete_messages_task(self, pairs):
         actions.append(
             {
                 "_op_type": "delete",
-                "_index": MESSAGE_INDEX,
+                "_index": get_message_index(),
                 "_id": message_id,
                 "_routing": thread_id,
             }

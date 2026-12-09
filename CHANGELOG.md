@@ -10,6 +10,8 @@ and this project adheres to
 
 ### Added
 
+- Add `OPENSEARCH_INDEX_PREFIX` so that several instances can share one
+  OpenSearch cluster (index `<prefix>messages`, `messages` by default)
 - Support passkey sign-in in the `lst-dsfr` Keycloak theme (off by default)
 - Add the `lst-dsfr` login and account theme (Keycloakify, react-dsfr) with
   the ProConnect look. The dev realm keeps the built-in themes.

@@ -28,7 +28,7 @@ from core.services.search import (
     get_opensearch_client,
 )
 from core.services.search.coalescer import process_pending_reindex
-from core.services.search.mapping import MESSAGE_INDEX
+from core.services.search.mapping import get_message_index
 
 
 @pytest.fixture(name="setup_search")
@@ -100,7 +100,7 @@ def fixture_wait_for_indexing():
         es = get_opensearch_client()
         for _ in range(max_retries):
             try:
-                es.indices.refresh(index=MESSAGE_INDEX)
+                es.indices.refresh(index=get_message_index())
                 return True
             # pylint: disable=broad-exception-caught
             except Exception:

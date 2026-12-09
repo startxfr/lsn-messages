@@ -9,7 +9,7 @@ from django.conf import settings
 
 from core.mda.addresses import ascii_lower
 from core.services.search.index import get_opensearch_client
-from core.services.search.mapping import MESSAGE_INDEX
+from core.services.search.mapping import get_message_index
 from core.services.search.parse import parse_search_query
 
 logger = logging.getLogger(__name__)
@@ -267,7 +267,7 @@ def search_threads(  # pylint: disable=too-many-branches
 
         # Execute search
         # pylint: disable=unexpected-keyword-arg
-        results = es.search(index=MESSAGE_INDEX, body=search_body)
+        results = es.search(index=get_message_index(), body=search_body)
 
         if profile:
             logger.debug("Search body: %s", json.dumps(search_body, indent=2))

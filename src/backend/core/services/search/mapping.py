@@ -2,13 +2,29 @@
 
 import os
 
-# Index name constants. When running under pytest-xdist, give every worker its
-# own index so parallel test workers do not race on the same shared index
-# (create/delete/index operations would otherwise step on each other and
-# surface as flaky `resource_already_exists_exception` / missing-doc errors).
-# In production PYTEST_XDIST_WORKER is unset, so the name stays "messages".
+from django.conf import settings
+
+# When running under pytest-xdist, give every worker its own index so parallel
+# test workers do not race on the same shared index (create/delete/index
+# operations would otherwise step on each other and surface as flaky
+# `resource_already_exists_exception` / missing-doc errors).
+# In production PYTEST_XDIST_WORKER is unset.
 _XDIST_WORKER = os.environ.get("PYTEST_XDIST_WORKER", "")
-MESSAGE_INDEX = f"messages_{_XDIST_WORKER}" if _XDIST_WORKER else "messages"
+
+
+def get_message_index() -> str:
+    """Return the name of the OpenSearch index that holds the messages.
+
+    The name is ``<OPENSEARCH_INDEX_PREFIX>messages``. The prefix is used as it
+    is, with no separator added: with the default (empty) prefix the name stays
+    ``messages``. A prefix lets several instances share one OpenSearch cluster,
+    each on its own index (and so, with the security plugin, on its own role
+    pattern ``<prefix>*``). End the prefix with a separator, for example
+    ``tenant-a_``, so that one prefix is never the start of another.
+    """
+    name = f"{settings.OPENSEARCH_INDEX_PREFIX}messages"
+    return f"{name}_{_XDIST_WORKER}" if _XDIST_WORKER else name
+
 
 # Schema definitions
 MESSAGE_MAPPING = {
