@@ -34,9 +34,12 @@ spec:
         {{- with $p.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-        {{- /* the certificate is read once at start: a rollout follows its renewal */ -}}
+        {{- /* pymta reads the certificate once at start. The value is a hash of the certificate when the Secret already exists (`helm upgrade`, or a reconcile
+             that can read the cluster, then rolls the pods after a renewal), else the name of the Secret. A renewal alone rolls nothing: use a reloader, or upgrade. */ -}}
         {{- if $p.tls.enabled }}
-        messages.startx.fr/tls-secret: {{ $tlsSecret }}
+        {{- $tlsStamp := $tlsSecret }}
+        {{- with (lookup "v1" "Secret" $.Release.Namespace $tlsSecret) }}{{- $tlsStamp = (index .data "tls.crt" | default "") | sha256sum }}{{- end }}
+        messages.startx.fr/tls-secret: {{ $tlsStamp }}
         {{- end }}
       {{- end }}
       labels:

@@ -53,6 +53,7 @@ restricted security contexts by default, `HOME=/tmp` and Caddy trusting the priv
 
 - **No bucket or CORS job.** The chart never creates the bucket: create it with CORS `PUT` and `ExposeHeaders: ETag` for the application origin (the browser uploads imports straight to S3).
 - **`SALT_KEY` encrypts the DKIM keys stored in PostgreSQL.** The chart never generates it: a Helm upgrade must not change it, and losing it loses the keys.
+- **The pymta certificate is read once, at start.** After a renewal by cert-manager, pymta keeps the old one until it restarts. The chart puts a hash of the certificate in a pod annotation when it can read the Secret (`helm upgrade`), so the next upgrade rolls the pods; a renewal alone does not. Use a reloader, or restart the Deployment, if you cannot wait for the next upgrade.
 - **Inbound mail on port 25** needs a Service that is reachable from the Internet with the client address kept (`externalTrafficPolicy: Local`, no PROXY protocol). The pymta port is 2525 in the pod.
 - **The backend has no load balancer endpoint:** `/__heartbeat__/` checks the database, so it is the readiness and startup probe, and the liveness probe is a TCP one.
 - **Jobs cannot be upgraded in place** (their pod template is immutable): delete the previous Jobs of the release before a `helm upgrade`, or let the operator or Argo CD replace them.

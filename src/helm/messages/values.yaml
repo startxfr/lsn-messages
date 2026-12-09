@@ -318,7 +318,7 @@ pymta:
     port: 9100
     ## @param pymta.metrics.apiKeySecret Secret with the bearer token of /metrics (key `apiKey`); empty: no token
     apiKeySecret: ""
-  ## @param pymta.tls STARTTLS certificate from cert-manager (a Secret with tls.crt and tls.key, read at start; a renewal rolls the pods)
+  ## @param pymta.tls STARTTLS certificate from cert-manager (a Secret with tls.crt and tls.key, read at start: a renewal alone does not restart pymta, a `helm upgrade` after it does, or use a reloader)
   tls:
     enabled: false
     issuerRef: {}
