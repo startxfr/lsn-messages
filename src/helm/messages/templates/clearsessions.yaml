@@ -1,0 +1,33 @@
+{{- if include "messages.sessions.clear" . }}
+{{- /* Database sessions (OIDC back-channel logout) need `clearsessions` on a schedule, or the session table only grows. */ -}}
+{{- $c := .Values.backend.clearSessions | default dict }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ printf "%s-clearsessions" (include "messages.backend.fullname" .) | trunc 63 | trimSuffix "-" }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "messages.common.labels" (list . "backend-cronjob") | nindent 4 }}
+spec:
+  schedule: {{ $c.schedule | default "17 3 * * *" | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: {{ .Values.jobs.backoffLimit }}
+      template:
+        metadata:
+          labels:
+            {{- /* a component of its own: no Service, PodDisruptionBudget or monitor selects these pods */ -}}
+            {{- include "messages.common.selectorLabels" (list . "backend-cronjob") | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          {{- include "messages.imagePullSecrets" . | nindent 10 }}
+          containers:
+            {{- include "messages.backend.container" (dict "root" . "name" "clearsessions" "image" .Values.backend.image "comp" (merge (dict "envVars" (dict)) .Values.backend)
+                "command" (list "python" "manage.py" "clearsessions")) | nindent 12 }}
+          {{- include "messages.placement" (list . .Values.backend) | nindent 10 }}
+          volumes:
+            {{- include "messages.backend.volumes" . | nindent 12 }}
+{{- end }}

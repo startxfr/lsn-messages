@@ -479,3 +479,32 @@ spec:
   {{- end }}
   wildcardPolicy: None
 {{- end }}
+
+{{/*
+Effective SESSION_ENGINE of the backend image pods: a `envVars` or `backend.envVars` entry wins, then the `keycloak` preset
+(`oidc.sessionEngine`), else empty (the application default, cache sessions). Requires top level scope
+*/}}
+{{- define "messages.sessions.engine" -}}
+{{- $oidc := .Values.oidc | default dict -}}
+{{- $all := .Values.envVars | default dict -}}
+{{- $backend := .Values.backend.envVars | default dict -}}
+{{- if hasKey $backend "SESSION_ENGINE" -}}
+{{- index $backend "SESSION_ENGINE" -}}
+{{- else if hasKey $all "SESSION_ENGINE" -}}
+{{- index $all "SESSION_ENGINE" -}}
+{{- else if eq ($oidc.preset | default "none") "keycloak" -}}
+{{- $oidc.sessionEngine | default "django.contrib.sessions.backends.cached_db" -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Whether the `clearsessions` CronJob is rendered: the sessions are kept in the database (`db` or `cached_db`) and `backend.clearSessions.enabled` is not false.
+Requires top level scope
+*/}}
+{{- define "messages.sessions.clear" -}}
+{{- $engine := include "messages.sessions.engine" . -}}
+{{- $c := .Values.backend.clearSessions | default dict -}}
+{{- $enabled := true -}}
+{{- if hasKey $c "enabled" -}}{{- $enabled = $c.enabled -}}{{- end -}}
+{{- if and $enabled (or (eq $engine "django.contrib.sessions.backends.db") (eq $engine "django.contrib.sessions.backends.cached_db")) -}}true{{- end -}}
+{{- end }}

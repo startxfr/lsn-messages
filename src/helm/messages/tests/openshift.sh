@@ -135,24 +135,36 @@ count "env: the allowed hosts hold the Service names" 8 'm-messages-backend.defa
 count "env: the global envVars win over the derived ones" 8 'value: "Staging"' --set envVars.DJANGO_CONFIGURATION=Staging
 count "env: component envVars win over the global ones" 1 'value: "only-backend"' --set envVars.X=g --set backend.envVars.X=only-backend --set jobs.migrate.enabled=false --set jobs.searchIndex.enabled=false --set workers.pools=null --set workers.beat.enabled=false
 oidc=(--set oidc.preset=keycloak --set oidc.issuer=https://kc/realms/r --set oidc.internalIssuer=http://kc/realms/r --set oidc.clientId=m --set oidc.existingSecret=oidc)
-count "oidc: browser endpoints use the issuer"  8 'value: "https://kc/realms/r/protocol/openid-connect/auth"' "${oidc[@]}"
-count "oidc: server endpoints use the internal issuer" 8 'value: "http://kc/realms/r/protocol/openid-connect/token"' "${oidc[@]}"
-count "oidc: first login creates the user"      8 'OIDC_CREATE_USER' "${oidc[@]}"
-count "oidc: keycloak sends the name claims it uses" 8 'value: "given_name,family_name"' "${oidc[@]}"
-count "oidc: an envVars entry replaces the name claims" 8 'value: "first_name,last_name"' "${oidc[@]}" --set envVars.OIDC_USERINFO_FULLNAME_FIELDS=first_name\\,last_name
+count "oidc: browser endpoints use the issuer"  9 'value: "https://kc/realms/r/protocol/openid-connect/auth"' "${oidc[@]}"
+count "oidc: server endpoints use the internal issuer" 9 'value: "http://kc/realms/r/protocol/openid-connect/token"' "${oidc[@]}"
+count "oidc: first login creates the user"      9 'OIDC_CREATE_USER' "${oidc[@]}"
+count "oidc: keycloak sends the name claims it uses" 9 'value: "given_name,family_name"' "${oidc[@]}"
+count "oidc: an envVars entry replaces the name claims" 9 'value: "first_name,last_name"' "${oidc[@]}" --set envVars.OIDC_USERINFO_FULLNAME_FIELDS=first_name\\,last_name
 count "oidc: proconnect leaves the name claims to the application" 0 'OIDC_USERINFO_FULLNAME_FIELDS' --set oidc.preset=proconnect --set oidc.issuer=https://pc
 count "oidc: proconnect asks eidas1"            8 'eidas1' --set oidc.preset=proconnect --set oidc.issuer=https://pc
-# single sign-on and global logout (ADR-0022): silent login and database sessions with the keycloak preset (8 pods run the backend image)
-count "sso keycloak: silent login on"           8 'FRONTEND_SILENT_LOGIN_ENABLED' "${oidc[@]}"
-count "sso keycloak: database sessions"         8 'value: "django.contrib.sessions.backends.cached_db"' "${oidc[@]}"
+# single sign-on and global logout (ADR-0022): silent login and database sessions with the keycloak preset (8 pods run the backend image, 9 with the clearsessions CronJob)
+count "sso keycloak: silent login on"           9 'FRONTEND_SILENT_LOGIN_ENABLED' "${oidc[@]}"
+count "sso keycloak: database sessions"         9 'value: "django.contrib.sessions.backends.cached_db"' "${oidc[@]}"
 count "sso keycloak: silentLogin=false renders nothing" 0 'FRONTEND_SILENT_LOGIN_ENABLED' "${oidc[@]}" --set oidc.silentLogin=false
-count "sso keycloak: silentLogin=false keeps the sessions" 8 'SESSION_ENGINE' "${oidc[@]}" --set oidc.silentLogin=false
+count "sso keycloak: silentLogin=false keeps the sessions" 9 'SESSION_ENGINE' "${oidc[@]}" --set oidc.silentLogin=false
 count "sso keycloak: sessionEngine replaces the default" 8 'value: "django.contrib.sessions.backends.cache"' "${oidc[@]}" --set oidc.sessionEngine=django.contrib.sessions.backends.cache
 count "sso keycloak: an envVars entry replaces the engine" 8 'value: "my.Engine"' "${oidc[@]}" --set envVars.SESSION_ENGINE=my.Engine
 count "sso keycloak: and the default engine is not rendered" 0 'cached_db' "${oidc[@]}" --set envVars.SESSION_ENGINE=my.Engine
-count "sso keycloak: an envVars entry replaces silent login" 8 'value: "False"' "${oidc[@]}" --set-string envVars.FRONTEND_SILENT_LOGIN_ENABLED=False
+count "sso keycloak: an envVars entry replaces silent login" 9 'value: "False"' "${oidc[@]}" --set-string envVars.FRONTEND_SILENT_LOGIN_ENABLED=False
 count "sso proconnect: neither setting"         0 'FRONTEND_SILENT_LOGIN_ENABLED|SESSION_ENGINE' --set oidc.preset=proconnect --set oidc.issuer=https://pc
 count "sso none: neither setting"               0 'FRONTEND_SILENT_LOGIN_ENABLED|SESSION_ENGINE'
+# the clearsessions CronJob (WP-0013 C4): only when the sessions are in the database
+cs=(--show-only templates/clearsessions.yaml)
+count "clearsessions: a CronJob with the keycloak preset"   1 '^kind: CronJob$' "${oidc[@]}" "${cs[@]}"
+count "clearsessions: it runs manage.py clearsessions"      1 '^ +- clearsessions$' "${oidc[@]}" "${cs[@]}"
+count "clearsessions: default schedule"                     1 'schedule: "17 3 \* \* \*"' "${oidc[@]}" "${cs[@]}"
+count "clearsessions: schedule value"                       1 'schedule: "5 1 \* \* \*"' "${oidc[@]}" "${cs[@]}" --set backend.clearSessions.schedule="5 1 * * *"
+count "clearsessions: carries the database engine"          1 'value: "django.contrib.sessions.backends.cached_db"' "${oidc[@]}" "${cs[@]}"
+count "clearsessions: none with cache sessions"             0 '^kind: CronJob$' "${oidc[@]}" --set oidc.sessionEngine=django.contrib.sessions.backends.cache
+count "clearsessions: none when turned off"                 0 '^kind: CronJob$' "${oidc[@]}" --set backend.clearSessions.enabled=false
+count "clearsessions: none without the preset"              0 '^kind: CronJob$'
+count "clearsessions: an envVars engine in the database"    1 '^kind: CronJob$' --set envVars.SESSION_ENGINE=django.contrib.sessions.backends.db "${cs[@]}"
+count "clearsessions: a backend.envVars engine in the cache wins" 0 '^kind: CronJob$' "${oidc[@]}" --set backend.envVars.SESSION_ENGINE=django.contrib.sessions.backends.cache
 fails "oidc: a preset needs the issuer"         'oidc.issuer is required' --set oidc.preset=keycloak
 fails "oidc: an unknown preset is refused"      'must be keycloak, proconnect or none' --set oidc.preset=nope --set oidc.issuer=x
 count "smtp: the relay is configured"           8 'MTA_OUT_RELAY_HOST' --set smtp.relay.host=smtp.example.com:587

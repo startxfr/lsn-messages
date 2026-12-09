@@ -237,6 +237,11 @@ backend:
   ## @param backend.extraVolumes / extraVolumeMounts Volumes added to every pod of the backend image (backend, workers, jobs)
   extraVolumes: []
   extraVolumeMounts: []
+  ## @param backend.clearSessions.enabled Run `manage.py clearsessions` on a schedule when the sessions are kept in the database (`SESSION_ENGINE` is `db` or `cached_db`, which the `keycloak` preset sets by default): without it the session table only grows
+  ## @param backend.clearSessions.schedule Cron schedule of that job
+  clearSessions:
+    enabled: true
+    schedule: "17 3 * * *"
 
 ## @section Celery workers
 workers:
