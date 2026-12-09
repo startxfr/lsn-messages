@@ -138,6 +138,9 @@ oidc=(--set oidc.preset=keycloak --set oidc.issuer=https://kc/realms/r --set oid
 count "oidc: browser endpoints use the issuer"  8 'value: "https://kc/realms/r/protocol/openid-connect/auth"' "${oidc[@]}"
 count "oidc: server endpoints use the internal issuer" 8 'value: "http://kc/realms/r/protocol/openid-connect/token"' "${oidc[@]}"
 count "oidc: first login creates the user"      8 'OIDC_CREATE_USER' "${oidc[@]}"
+count "oidc: keycloak sends the name claims it uses" 8 'value: "given_name,family_name"' "${oidc[@]}"
+count "oidc: an envVars entry replaces the name claims" 8 'value: "first_name,last_name"' "${oidc[@]}" --set envVars.OIDC_USERINFO_FULLNAME_FIELDS=first_name\\,last_name
+count "oidc: proconnect leaves the name claims to the application" 0 'OIDC_USERINFO_FULLNAME_FIELDS' --set oidc.preset=proconnect --set oidc.issuer=https://pc
 count "oidc: proconnect asks eidas1"            8 'eidas1' --set oidc.preset=proconnect --set oidc.issuer=https://pc
 fails "oidc: a preset needs the issuer"         'oidc.issuer is required' --set oidc.preset=keycloak
 fails "oidc: an unknown preset is refused"      'must be keycloak, proconnect or none' --set oidc.preset=nope --set oidc.issuer=x

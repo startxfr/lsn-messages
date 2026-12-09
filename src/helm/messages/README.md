@@ -40,7 +40,7 @@ A value is a string, or a `valueFrom` map (`secretKeyRef`, `configMapKeyRef`).
 | `redis`, `celery.broker` | the cache and sessions URL; the Celery broker, which is the same server unless `celery.broker` names a durable Valkey |
 | `opensearch` | `OPENSEARCH_URL`, the CA (only `ca.crt` of the Secret is mounted), `indexPrefix` (`OPENSEARCH_INDEX_PREFIX`, needs a backend image that has it) |
 | `s3` | the four storages (media, imports, blobs, exports) on one bucket, or `s3.buckets` for one each |
-| `oidc` | `preset: keycloak|proconnect|none`, `issuer`, `internalIssuer` for the calls the backend makes itself |
+| `oidc` | `preset: keycloak|proconnect|none`, `issuer`, `internalIssuer` for the calls the backend makes itself; the `keycloak` preset also sets `OIDC_USERINFO_FULLNAME_FIELDS=given_name,family_name` (the application default `first_name,last_name` leaves the name empty) |
 | `smtp` | the outbound relay: `host:port`, user name and password from one Secret, `tlsSecurityLevel` |
 | `pymta` | the inbound SMTP server: a `LoadBalancer` Service with `externalTrafficPolicy: Local`, a cert-manager certificate, `hostname` |
 
