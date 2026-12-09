@@ -308,6 +308,8 @@ class MessagesArchiveUploadViewSet(viewsets.ViewSet):
     storage = storages["message-imports"]
     lookup_url_kwarg = "upload_id"
     lookup_field = "upload_id"
+    # S3 multipart upload ids hold dots (AWS: ``OTy8hn.SKb_Yr~...``); the router's default ``[^/.]+`` would answer 404 to them.
+    lookup_value_regex = "[^/]+"
 
     def create(self, request, **kwargs):
         """Create a multipart upload (returns ``upload_id``) or a direct

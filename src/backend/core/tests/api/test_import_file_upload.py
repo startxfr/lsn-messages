@@ -406,6 +406,34 @@ class TestMessagesArchiveUploadViewSet:
         assert call_args[1]["Params"]["UploadId"] == upload_id
         assert call_args[1]["Params"]["PartNumber"] == 1
 
+    @pytest.mark.parametrize(
+        "upload_id",
+        [
+            # shape of the upload ids AWS S3 returns: dots, underscores, dashes
+            "OTy8hnkv2.SKbYrfV_8Mp4cw3N2gMT-jHKnWNVci0pO6EHZa5Uu2D2.l.tpqGCraKr",
+            "2~aBc.dEf",
+        ],
+    )
+    def test_api_messages_archive_part_upload_accepts_upload_ids_with_dots(
+        self, api_client, user, mailbox, upload_id
+    ):
+        """The part and complete routes resolve ids that hold dots, as S3 returns them."""
+        file_key = generate_file_key(user.id)
+        url = _upload_part_url(mailbox, upload_id)
+        assert f"/{upload_id}/" in url
+
+        with mock.patch(
+            "core.api.viewsets.imports.generate_presigned_url",
+            return_value="https://s3.example.com/presigned-url",
+        ):
+            response = api_client.post(
+                url, {"file_key": file_key, "part_number": 1}, format="json"
+            )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.data["upload_id"] == upload_id
+        assert _upload_detail_url(mailbox, upload_id).endswith(f"/{upload_id}/")
+
     def test_api_messages_archive_create_part_upload_multiple_parts(
         self, api_client, user, mailbox
     ):
