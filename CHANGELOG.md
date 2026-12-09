@@ -10,6 +10,7 @@ and this project adheres to
 
 ### Added
 
+- Read `SESSION_ENGINE` from the environment, to run database-backed sessions (`cached_db`) for OIDC back-channel logout; `print_sessions` follows the engine's cache key prefix
 - Turn on silent login and database sessions with the `keycloak` preset of the chart (`oidc.silentLogin`, `oidc.sessionEngine`), for single sign-on and OIDC back-channel logout inside a Suite
 - Add `OPENSEARCH_INDEX_PREFIX` so that several instances can share one
   OpenSearch cluster (index `<prefix>messages`, `messages` by default)

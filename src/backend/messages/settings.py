@@ -1281,7 +1281,15 @@ class Base(Configuration):
     )
 
     # Session
-    SESSION_ENGINE = "django.contrib.sessions.backends.cache"
+    # The default keeps the sessions in the cache only. Use
+    # "django.contrib.sessions.backends.cached_db" (the cache in front of the database, which falls
+    # back to the database when the cache fails) to support OIDC back-channel logout: it needs
+    # database-backed sessions to find and end a session. The table needs `clearsessions` on a schedule.
+    SESSION_ENGINE = values.Value(
+        "django.contrib.sessions.backends.cache",
+        environ_name="SESSION_ENGINE",
+        environ_prefix=None,
+    )
     SESSION_CACHE_ALIAS = "default"
     SESSION_COOKIE_AGE = 60 * 60 * 12
 

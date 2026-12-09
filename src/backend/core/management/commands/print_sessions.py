@@ -44,7 +44,9 @@ class Command(BaseCommand):
         verbose = options.get("verbose", False)
 
         cache_version = settings.CACHES[settings.SESSION_CACHE_ALIAS].get("VERSION", 1)
-        prefix = f":{cache_version}:django.contrib.sessions.cache"
+        # The key prefix of the engine: "django.contrib.sessions.cache" or "django.contrib.sessions.cached_db".
+        # Sessions that only exist in the database (expired from the cache) are not listed.
+        prefix = f":{cache_version}:{session_store.cache_key_prefix}"
 
         # If session ID filter is provided, check that specific session
         if session_id_filter:
