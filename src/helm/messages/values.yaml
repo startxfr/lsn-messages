@@ -247,6 +247,13 @@ workers:
     queues: management
     concurrency: 1
     resources: {}
+    ## @param workers.beat.waitForMigrations An init container that waits until `manage.py migrate --check` succeeds. The scheduler reads its schedule from the
+    ## database: started before the migrate Job it dies on the first query while the worker around it stays Ready, and no periodic task ever runs.
+    ## It uses the image, environment, volumes, security context and resources of the beat. After `attempts` tries the container fails and the kubelet restarts it.
+    waitForMigrations:
+      enabled: true
+      intervalSeconds: 5
+      attempts: 120
   ## @param workers.pools Worker pools. Every pool runs with the embedded scheduler disabled. Queues in priority order:
   ## management, inbound, outbound, default, imports, reindex.
   pools:

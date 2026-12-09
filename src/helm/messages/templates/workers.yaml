@@ -60,6 +60,14 @@ spec:
         {{- include "messages.common.selectorLabels" (list . $component) | nindent 8 }}
     spec:
       {{- include "messages.imagePullSecrets" . | nindent 6 }}
+      {{- /* the scheduler reads its schedule from the database: started before the migrate Job it dies on the first query while its worker stays Ready */ -}}
+      {{- with $w.beat.waitForMigrations }}
+      {{- if .enabled }}
+      initContainers:
+        {{- include "messages.backend.container" (dict "root" $ "name" "wait-for-migrations" "image" $image "comp" (merge (dict "resources" $w.beat.resources) $w)
+            "command" (list "sh" "-c" (printf "i=1; while [ \"$i\" -le %v ]; do if out=$(python manage.py migrate --check 2>&1); then echo \"wait-for-migrations: the database schema is up to date (attempt $i)\"; exit 0; fi; echo \"wait-for-migrations: attempt $i of %v, the migrations are not applied yet or the database is not reachable, retrying in %vs; last line: $(echo \"$out\" | tail -n 1)\"; i=$((i+1)); sleep %v; done; echo \"wait-for-migrations: giving up, the kubelet restarts this container\"; exit 1" (int .attempts) (int .attempts) (int .intervalSeconds) (int .intervalSeconds)))) | nindent 8 }}
+      {{- end }}
+      {{- end }}
       containers:
         {{- include "messages.backend.container" (dict "root" $ "name" "beat" "image" $image "comp" (merge (dict "resources" $w.beat.resources) $w)
             "command" (list "python" "worker.py" (printf "--queues=%s" $w.beat.queues) (printf "--concurrency=%v" $w.beat.concurrency))) | nindent 8 }}

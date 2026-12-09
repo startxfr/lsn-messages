@@ -31,8 +31,8 @@ count "true: one Route to the frontend"         1 '^kind: Route$'   --set opensh
 count "true: no Route without ingress.enabled" 0 '^kind: Route$'   --set openshift=true --set host=m.example.com
 count "true: no TLS Secret needed"              0 'secretName: .*tls' --set openshift=true "${base[@]}"
 count "true: no fixed user or group"            0 'runAsUser|runAsGroup|fsGroup' --set openshift=true --set backend.securityContext.runAsUser=1000 --set frontend.securityContext.runAsGroup=1000
-count "true: restricted defaults on every container" 12 'runAsNonRoot: true' --set openshift=true --set mpa.enabled=true
-count "true: HOME=/tmp on the pods of the backend image" 7 'name: "HOME"' --set openshift=true
+count "true: restricted defaults on every container" 13 'runAsNonRoot: true' --set openshift=true --set mpa.enabled=true
+count "true: HOME=/tmp on the pods of the backend image" 8 'name: "HOME"' --set openshift=true
 count "true: Caddy trusts the private ranges"   1 'private_ranges' --set openshift=true
 count "true: a given trusted proxy wins"        1 '10.1.0.0/16' --set openshift=true --set frontend.trustedProxies=10.1.0.0/16
 count "auto: false without the Route API"       0 '^kind: Route$'   "${base[@]}"
@@ -43,6 +43,9 @@ full=(--set backend.priorityClassName=high --set frontend.priorityClassName=high
 pods=$(helm template m "$chart" "${full[@]}" | grep -cE '^ +containers:$' || true)
 got=$(helm template m "$chart" "${full[@]}" | grep -cE 'priorityClassName: high' || true)
 if [ "$pods" = 9 ] && [ "$got" = "$pods" ]; then ok "placement: priorityClassName on all $pods pod specs"; else ko "placement: priorityClassName on $got of $pods pod specs"; fi
+count "beat: the wait for the migrations can be turned off" 0 'wait-for-migrations' --set workers.beat.waitForMigrations.enabled=false
+count "beat: the wait for the migrations is on by default"   1 '^ +- name: wait-for-migrations$'
+count "beat: the wait uses the resources of the beat" 2 'memory: 123Mi' --set workers.beat.resources.limits.memory=123Mi
 count "image: a digest replaces the tag"        1 'messages-backend@sha256:abc' --set backend.image.digest=sha256:abc --set jobs.migrate.enabled=false --set jobs.searchIndex.enabled=false --set workers.beat.enabled=false --set workers.pools=null
 
 # the pods
@@ -58,6 +61,18 @@ cmd = lambda d: d["spec"]["template"]["spec"]["containers"][0]["command"]
 if "--disable-scheduler" in cmd(beat): errs.append("beat must keep the scheduler")
 for name, d in deps.items():
     if "worker-" in name and "beat" not in name and "--disable-scheduler" not in cmd(d): errs.append(name + " must disable the scheduler")
+# the beat waits for the migrations (its scheduler dies on a missing table), the worker pools do not; it runs as the beat does
+spec = lambda d: d["spec"]["template"]["spec"]
+inits = spec(beat).get("initContainers", [])
+if [c["name"] for c in inits] != ["wait-for-migrations"]: errs.append("the beat must have the wait-for-migrations init container")
+else:
+    c, b = inits[0], spec(beat)["containers"][0]
+    if "migrate --check" not in c["command"][2]: errs.append("the init container must run migrate --check")
+    if "while" not in c["command"][2] or "exit 1" not in c["command"][2]: errs.append("the wait must be bounded")
+    for key in ("image", "env", "securityContext", "volumeMounts"):
+        if c.get(key) != b.get(key): errs.append("the init container must share " + key + " with the beat")
+for name, d in deps.items():
+    if "beat" not in name and spec(d).get("initContainers"): errs.append(name + " must not have an init container")
 # no Service and no PodDisruptionBudget selects a Job pod (the Docs D11 lesson)
 for job in by("Job"):
     labels = job["spec"]["template"]["metadata"]["labels"]
@@ -98,38 +113,38 @@ print(seen, "pod specs;", "; ".join(errs) or "all as given", file=sys.stderr)
 sys.exit(1 if errs or seen < 9 else 0)
 PY
 # the Celery broker: the redis URL by default, a server of its own when asked
-helm template m "$chart" --set redis.url=redis://cache:6379 | grep -A1 -E 'name: "(REDIS_URL|CELERY_BROKER_URL)"' | grep -c 'redis://cache:6379' | grep -qx 14 \
+helm template m "$chart" --set redis.url=redis://cache:6379 | grep -A1 -E 'name: "(REDIS_URL|CELERY_BROKER_URL)"' | grep -c 'redis://cache:6379' | grep -qx 16 \
   && ok "broker: by default the same server as the cache, on every pod of the backend image" || ko "broker: by default the same server as the cache"
-count "broker: a URL of its own"                7 'value: "redis://durable:6379"' --set redis.url=redis://cache:6379 --set celery.broker.url=redis://durable:6379
-count "broker: the cache URL is kept"           7 'value: "redis://cache:6379"' --set redis.url=redis://cache:6379 --set celery.broker.url=redis://durable:6379
-count "broker: a Secret of its own"             7 'name: broker$' --set redis.url=redis://cache:6379 --set celery.broker.existingSecret=broker
+count "broker: a URL of its own"                8 'value: "redis://durable:6379"' --set redis.url=redis://cache:6379 --set celery.broker.url=redis://durable:6379
+count "broker: the cache URL is kept"           8 'value: "redis://cache:6379"' --set redis.url=redis://cache:6379 --set celery.broker.url=redis://durable:6379
+count "broker: a Secret of its own"             8 'name: broker$' --set redis.url=redis://cache:6379 --set celery.broker.existingSecret=broker
 count "broker: no broker without any URL"       0 'CELERY_BROKER_URL'
-count "broker: a broker alone is enough"       7 'CELERY_BROKER_URL' --set celery.broker.url=redis://durable:6379
+count "broker: a broker alone is enough"       8 'CELERY_BROKER_URL' --set celery.broker.url=redis://durable:6379
 # the environment derived from the values
 count "env: the application secrets come from the Secret" 3 'name: app$' "${conn[@]}" --set pymta.enabled=false --set workers.pools=null --set workers.beat.enabled=false --set jobs.migrate.enabled=false --set jobs.searchIndex.enabled=false --set frontend.replicas=0
 count "env: no index prefix by default"         0 'OPENSEARCH_INDEX_PREFIX'
-count "env: the index prefix reaches every pod of the backend image" 7 'OPENSEARCH_INDEX_PREFIX' --set opensearch.indexPrefix=t1_
+count "env: the index prefix reaches every pod of the backend image" 8 'OPENSEARCH_INDEX_PREFIX' --set opensearch.indexPrefix=t1_
 count "env: search off removes the index job"   0 'search-index$' --set opensearch.enabled=false
-count "env: search off sets the switch"         6 'OPENSEARCH_INDEX_THREADS' --set opensearch.enabled=false
+count "env: search off sets the switch"         7 'OPENSEARCH_INDEX_THREADS' --set opensearch.enabled=false
 count "env: the CA of the cluster is mounted"   7 'path: ca.crt' --set opensearch.caSecret=os-ca
 count "env: no CA mount when the search is off"   0 'path: ca.crt' --set opensearch.caSecret=os-ca --set opensearch.enabled=false
 count "env: the CA private key is not mounted"  0 'ca.key' --set opensearch.caSecret=os-ca
-count "env: one bucket serves the three message storages" 63 'STORAGE_MESSAGE_(IMPORTS|BLOBS|EXPORTS)_(BUCKET_NAME|ENDPOINT_URL|ACCESS_KEY)' "${conn[@]}"
-count "env: a bucket per storage can differ"    7 'value: "imp"' --set s3.endpoint=https://s3 --set s3.bucket=b --set s3.buckets.imports=imp
-count "env: the allowed hosts hold the Service names" 7 'm-messages-backend.default.svc.cluster.local' --set host=m.example.com
-count "env: the global envVars win over the derived ones" 7 'value: "Staging"' --set envVars.DJANGO_CONFIGURATION=Staging
+count "env: one bucket serves the three message storages" 72 'STORAGE_MESSAGE_(IMPORTS|BLOBS|EXPORTS)_(BUCKET_NAME|ENDPOINT_URL|ACCESS_KEY)' "${conn[@]}"
+count "env: a bucket per storage can differ"    8 'value: "imp"' --set s3.endpoint=https://s3 --set s3.bucket=b --set s3.buckets.imports=imp
+count "env: the allowed hosts hold the Service names" 8 'm-messages-backend.default.svc.cluster.local' --set host=m.example.com
+count "env: the global envVars win over the derived ones" 8 'value: "Staging"' --set envVars.DJANGO_CONFIGURATION=Staging
 count "env: component envVars win over the global ones" 1 'value: "only-backend"' --set envVars.X=g --set backend.envVars.X=only-backend --set jobs.migrate.enabled=false --set jobs.searchIndex.enabled=false --set workers.pools=null --set workers.beat.enabled=false
 oidc=(--set oidc.preset=keycloak --set oidc.issuer=https://kc/realms/r --set oidc.internalIssuer=http://kc/realms/r --set oidc.clientId=m --set oidc.existingSecret=oidc)
-count "oidc: browser endpoints use the issuer"  7 'value: "https://kc/realms/r/protocol/openid-connect/auth"' "${oidc[@]}"
-count "oidc: server endpoints use the internal issuer" 7 'value: "http://kc/realms/r/protocol/openid-connect/token"' "${oidc[@]}"
-count "oidc: first login creates the user"      7 'OIDC_CREATE_USER' "${oidc[@]}"
-count "oidc: proconnect asks eidas1"            7 'eidas1' --set oidc.preset=proconnect --set oidc.issuer=https://pc
+count "oidc: browser endpoints use the issuer"  8 'value: "https://kc/realms/r/protocol/openid-connect/auth"' "${oidc[@]}"
+count "oidc: server endpoints use the internal issuer" 8 'value: "http://kc/realms/r/protocol/openid-connect/token"' "${oidc[@]}"
+count "oidc: first login creates the user"      8 'OIDC_CREATE_USER' "${oidc[@]}"
+count "oidc: proconnect asks eidas1"            8 'eidas1' --set oidc.preset=proconnect --set oidc.issuer=https://pc
 fails "oidc: a preset needs the issuer"         'oidc.issuer is required' --set oidc.preset=keycloak
 fails "oidc: an unknown preset is refused"      'must be keycloak, proconnect or none' --set oidc.preset=nope --set oidc.issuer=x
-count "smtp: the relay is configured"           7 'MTA_OUT_RELAY_HOST' --set smtp.relay.host=smtp.example.com:587
-count "smtp: the relay host can come from the Secret" 7 'key: host$' --set smtp.relay.existingSecret=relay --set smtp.relay.hostKey=host
-count "smtp: the relay credentials come from the Secret" 21 'name: relay$' --set smtp.relay.existingSecret=relay --set smtp.relay.hostKey=host
-count "smtp: the TLS level is set"              7 'value: "secure"' --set smtp.relay.host=h:587 --set smtp.tlsSecurityLevel=secure
+count "smtp: the relay is configured"           8 'MTA_OUT_RELAY_HOST' --set smtp.relay.host=smtp.example.com:587
+count "smtp: the relay host can come from the Secret" 8 'key: host$' --set smtp.relay.existingSecret=relay --set smtp.relay.hostKey=host
+count "smtp: the relay credentials come from the Secret" 24 'name: relay$' --set smtp.relay.existingSecret=relay --set smtp.relay.hostKey=host
+count "smtp: the TLS level is set"              8 'value: "secure"' --set smtp.relay.host=h:587 --set smtp.tlsSecurityLevel=secure
 count "smtp: no relay without settings"         0 'MTA_OUT' 
 
 # the inbound SMTP server
@@ -160,7 +175,7 @@ count "mpa: greylisting is off"                 1 'enabled = false;' "${mpa[@]}"
 count "mpa: a change of configuration rolls the pod" 1 'checksum/config:' "${mpa[@]}"
 count "mpa: the root filesystem is read only"   3 'readOnlyRootFilesystem: true' "${mpa[@]}" --set pymta.enabled=false
 count "mpa: the volumes rspamd writes to"       3 'mountPath: /(var/lib/rspamd|run/rspamd|etc/rspamd/local.d)\}' "${mpa[@]}" --set mpa.valkey.enabled=false --set mpa.unbound.enabled=false
-count "mpa: the backend knows its address"      7 'rspamd_url' --set mpa.enabled=true --set mpa.image.tag=3.12
+count "mpa: the backend knows its address"      8 'rspamd_url' --set mpa.enabled=true --set mpa.image.tag=3.12
 # the monitor
 count "monitor: one ServiceMonitor on the metrics Service" 1 '^kind: ServiceMonitor$' --set serviceMonitor.enabled=true
 
