@@ -503,6 +503,9 @@ class MailDomain(BaseModel):
             CRUDAbilities.CAN_DELETE: is_admin,
             MailDomainAbilities.CAN_MANAGE_ACCESSES: is_admin,
             MailDomainAbilities.CAN_MANAGE_MAILBOXES: is_admin,
+            MailDomainAbilities.CAN_IMPORT_MESSAGES: (
+                is_admin and settings.FEATURE_IMPORT_MESSAGES
+            ),
         }
 
     def generate_dkim_key(
@@ -2214,6 +2217,7 @@ class Contact(BaseModel):
         on_delete=models.CASCADE,
         related_name="contacts",
     )
+    is_suggested = models.BooleanField("is suggested", default=True, db_default=True)
 
     class Meta:
         db_table = "messages_contact"
@@ -2388,6 +2392,10 @@ class Message(BaseModel):
     #                                   received in clear, over TLS below 1.2, or
     #                                   through an MTA that did not say (modern
     #                                   TLS, or not received over SMTP ⇒ absent)
+    #   "itip-reply": "verified" | "unverified"  trust result of the sender of
+    #                                   an inbound iTIP REPLY that passed the
+    #                                   checks; it does not tell that a task
+    #                                   applies the reply
     # Immutable ingest-time facts (ip/helo/hostname, MAIL FROM, widget referer)
     # live in headers in the blob instead — see the ingest paths. Keep values
     # small and bounded; large/regenerated data (e.g. AI summaries) belongs in
@@ -2601,6 +2609,10 @@ class Message(BaseModel):
             # like the rest, but it rides the same channel because it needs the
             # same banner: every field the UI would render is empty.
             result["unreadable"] = "true"
+        if postmark.get("itip-reply"):
+            # Trust result of the sender of an inbound iTIP REPLY. It does not
+            # tell that a task applies the reply.
+            result["itip-reply"] = postmark["itip-reply"]
         return result
 
     def generate_mime_id(self) -> str:

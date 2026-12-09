@@ -553,7 +553,7 @@ without redeploying the frontend (the flag is pulled from
 
 | Variable | Default | Description | Required |
 |----------|---------|-------------|----------|
-| `FEATURE_IMPORT_MESSAGES` | `True` | Enables message import (IMAP, PST, MBOX, etc.). When `False`, mailbox admins lose the `CAN_IMPORT_MESSAGES` ability. | Optional |
+| `FEATURE_IMPORT_MESSAGES` | `True` | Enables message import (IMAP, PST, MBOX, etc.). When `False`, every import endpoint returns 403 (starting, listing, pausing, cancelling or forgetting an import) and mailbox and mail domain admins lose the `CAN_IMPORT_MESSAGES` ability. | Optional |
 | `FEATURE_MAILBOX_ADMIN_CHANNELS` | `api_key,webhook` | Comma-separated list of channel types enabled for mailbox admin (e.g., `widget,api_key`). Empty list disables all channel types. | Optional |
 | `FEATURE_MAILDOMAIN_CREATE` | `True` | Allows superusers to create new mail domains via the API. When `False`, the create action returns 403. | Optional |
 | `FEATURE_MAILDOMAIN_MANAGE_ACCESSES` | `True` | Allows managing mail domain accesses (create/delete). When `False`, those actions return 403. | Optional |
@@ -740,6 +740,8 @@ automated through a DNS provider.
 | `CALDAV_DEFAULT_URL` | None | Base URL of the external CalDAV server. | Optional |
 | `CALDAV_DEFAULT_WEB_URL` | None | URL of the calendar web UI surfaced to the frontend. | Optional |
 | `CALDAV_DEFAULT_PASSWORD` | None | Credential for the default CalDAV account. | Optional |
+| `CALDAV_ITIP_REPLY_ENABLED` | `False` | Apply the calendar replies (iTIP `REPLY`) that arrive by email. A reply changes the answer of the attendee in the event of the organizer, on the CalDAV server. A reply from a mailbox of this instance always applies, because its sender is authenticated. A reply from outside applies when its sender is verified. The sender checks come from `inbound_auth` in `SPAM_CONFIG` (see [spam.md](./spam.md)). A verified sender has a passing DKIM signature, no DMARC fail and an aligned `From` domain. With `native`, the `From` domain must sign the message. With `rspamd`, DMARC must pass, or the `From` domain must sign the message. With `arc` and `authentication-results`, DMARC must pass. A DMARC pass with SPF only does not verify the sender. For the replies from senders that are not verified, see `CALDAV_ITIP_REPLY_APPLY_UNVERIFIED`. These replies have no rate limit yet. When a reply does not find its event at `<uid>.ics`, the CalDAV server reads each calendar of the users of the mailbox. An authenticated sender can send many such replies. Do not enable this setting on a public instance before a rate limit exists. | Optional |
+| `CALDAV_ITIP_REPLY_APPLY_UNVERIFIED` | `True` | Also apply the replies from senders that are not verified, for example from a domain without DKIM. This setting needs a DMARC result for the reply. Only the `inbound_auth` modes `rspamd`, `arc` and `authentication-results` give a DMARC result. A reply without a DMARC result does not apply. There is no DMARC result in these cases: the mode is `native`, `inbound_auth` is not set, the trusted relay or sealer gives no DMARC result, or the DMARC check of rspamd fails. A reply that fails DMARC on a domain with `p=quarantine` or `p=reject` does not apply. With this setting, a domain without DMARC, or with `p=none`, can send a forged reply. The forged reply needs the UID of the event. It can change only the answer of an attendee of the event. | Optional |
 
 ### Entitlements
 
