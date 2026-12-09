@@ -1,0 +1,68 @@
+# STARTX only (lsn-startx-context ADR-0012, ADR-0017, WP-0006): lint and render the Messages chart in both profiles
+# (`openshift: false` and `openshift: true`) and run its template checks, on every change of the chart and on pull
+# requests towards devel. No cluster needed. Never proposed upstream.
+name: STARTX chart test
+run-name: STARTX chart test
+
+on:
+  push:
+    branches: [devel]
+    paths:
+      - src/helm/messages/**
+      - .github/workflows/startx-chart-test.yml
+  pull_request:
+    branches: [devel]
+    paths:
+      - src/helm/messages/**
+      - .github/workflows/startx-chart-test.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: startx-chart-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  chart:
+    if: github.repository == 'startxfr/lsn-messages'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Install Helm
+        uses: azure/setup-helm@dda3372f752e03dde6b3237bc9431cdc2f7a02a2 # v5
+
+      - name: Install PyYAML (used by the template checks)
+        run: python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user pyyaml
+
+      - name: Lint, kubernetes profile (openshift false, the defaults)
+        run: |
+          helm dependency build src/helm/messages
+          helm lint src/helm/messages --strict --set host=m.example.com
+
+      - name: Lint, OpenShift profile (openshift true)
+        run: helm lint src/helm/messages --strict --set openshift=true --set host=m.example.com
+
+      - name: Render both profiles
+        run: |
+          helm template m src/helm/messages --set host=m.example.com --set ingress.enabled=true > /dev/null
+          helm template m src/helm/messages --set openshift=true --set host=m.example.com > /dev/null
+
+      - name: Template checks (tests/openshift.sh)
+        run: bash src/helm/messages/tests/openshift.sh | tee checks.log; ! grep -q '^FAIL' checks.log
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Messages chart checks"
+            echo "- passed: $(grep -c '^ok' checks.log 2>/dev/null || echo 0)"
+            echo "- failed: $(grep -c '^FAIL' checks.log 2>/dev/null || echo 0)"
+          } >> "$GITHUB_STEP_SUMMARY"
