@@ -7,6 +7,12 @@ import pytest
 from core.services.search.mapping import get_message_index
 
 
+@pytest.fixture(autouse=True)
+def fixture_no_xdist_suffix(monkeypatch):
+    """Under pytest-xdist the name carries the worker suffix: the tests set it themselves."""
+    monkeypatch.setattr("core.services.search.mapping._XDIST_WORKER", "")
+
+
 def test_message_index_default_name():
     """Without a prefix the index keeps the historical name."""
     assert get_message_index() == "messages"
