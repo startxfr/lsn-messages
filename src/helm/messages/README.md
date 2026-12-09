@@ -1,0 +1,59 @@
+# Messages Helm chart
+
+Installs La Suite territoriale Messages: the web application (Caddy and the single page application), the Django backend, the Celery beat and worker pools, the inbound SMTP server
+(pymta) and, as an option, an rspamd spam filter. PostgreSQL, Redis or Valkey, OpenSearch, S3 object storage and an OIDC provider are **not** installed by this chart: it takes their
+connection details from plain values or from existing Secrets.
+
+```bash
+helm upgrade --install messages oci://quay.io/startx_lsn/charts/messages --version 0.1.0-startx.2 -n messages -f my-values.yaml
+```
+
+The tests are `helm template` checks, no cluster needed: `tests/openshift.sh` (needs `helm` and Python with PyYAML).
+
+## Where a value goes: `envVars` is per pod type
+
+A pod only reads **its own** environment. The backend, the Celery workers (the beat and every pool) and the Jobs run the same image, so they share one list; pymta and the frontend have their own.
+
+| You set | It reaches |
+|---|---|
+| `envVars` (top level) | **every pod of the backend image**: the backend, the beat, all the worker pools, the migrate, search-index and superuser Jobs |
+| `backend.envVars` | the backend Deployment only |
+| `workers.envVars` | the beat and the worker pools only |
+| `pymta.envVars` | pymta only |
+| `frontend.envVars` | the frontend (Caddy) only |
+| `mpa.envVars` | rspamd only |
+
+For a value that the backend **and** the workers need (a database password, `DJANGO_SECRET_KEY`, `SALT_KEY`, the OIDC client secret, the S3 keys), put it in the top-level `envVars`, not in `backend.envVars`: a worker that does
+not get the database password cannot connect, and the failure shows only in its logs. This differs from the Docs chart, where people expect `backend.envVars` to reach the workers. The `MDA_API_SECRET`
+is shared with pymta, which cannot read the top level one: give it to pymta in `pymta.envVars` too, or use `secrets.existingSecret`, which the chart wires into both. Layers, the last one wins: what the chart derives
+from the structured blocks (`database`, `redis`, `opensearch`, `s3`, `oidc`, `smtp`), then `envVars`, then the component's own.
+
+A value is a string, or a `valueFrom` map (`secretKeyRef`, `configMapKeyRef`).
+
+## Structured blocks (the usual way)
+
+| Block | What it sets |
+|---|---|
+| `host` | the public host name: allowed hosts, CSRF origin, redirect URLs, the Route or Ingress |
+| `secrets.existingSecret` | `DJANGO_SECRET_KEY`, `MDA_API_SECRET` (backend, workers, jobs and pymta) and `SALT_KEY`, from one Secret |
+| `database` | `DB_*`, the password from `database.existingSecret` |
+| `redis`, `celery.broker` | the cache and sessions URL; the Celery broker, which is the same server unless `celery.broker` names a durable Valkey |
+| `opensearch` | `OPENSEARCH_URL`, the CA (only `ca.crt` of the Secret is mounted), `indexPrefix` (`OPENSEARCH_INDEX_PREFIX`, needs a backend image that has it) |
+| `s3` | the four storages (media, imports, blobs, exports) on one bucket, or `s3.buckets` for one each |
+| `oidc` | `preset: keycloak|proconnect|none`, `issuer`, `internalIssuer` for the calls the backend makes itself |
+| `smtp` | the outbound relay: `host:port`, user name and password from one Secret, `tlsSecurityLevel` |
+| `pymta` | the inbound SMTP server: a `LoadBalancer` Service with `externalTrafficPolicy: Local`, a cert-manager certificate, `hostname` |
+
+## OpenShift
+
+`openshift: auto|true|false` (`auto` is on when the cluster serves `route.openshift.io/v1`). On: a Route in place of the Ingress (set `ingress.enabled` and `host`), no fixed user or group ID,
+restricted security contexts by default, `HOME=/tmp` and Caddy trusting the private ranges. The default restricted-v2 SCC is enough: nothing here needs a SCC of its own.
+
+## Things to know
+
+- **No bucket or CORS job.** The chart never creates the bucket: create it with CORS `PUT` and `ExposeHeaders: ETag` for the application origin (the browser uploads imports straight to S3).
+- **`SALT_KEY` encrypts the DKIM keys stored in PostgreSQL.** The chart never generates it: a Helm upgrade must not change it, and losing it loses the keys.
+- **Inbound mail on port 25** needs a Service that is reachable from the Internet with the client address kept (`externalTrafficPolicy: Local`, no PROXY protocol). The pymta port is 2525 in the pod.
+- **The backend has no load balancer endpoint:** `/__heartbeat__/` checks the database, so it is the readiness and startup probe, and the liveness probe is a TCP one.
+- **Jobs cannot be upgraded in place** (their pod template is immutable): delete the previous Jobs of the release before a `helm upgrade`, or let the operator or Argo CD replace them.
+- `extraVolumes` and `extraVolumeMounts` exist on the backend (shared by the workers and the Jobs), the frontend, pymta and rspamd; any volume source is rendered as given.
