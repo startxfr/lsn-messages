@@ -183,10 +183,16 @@ what the chart derives from the values, `envVars`, then the `envVars` of the com
 {{- else if $v.redis.url }}
 {{- $redis = $v.redis.url -}}
 {{- end }}
-{{- if $redis }}
-{{- $_ := set $e "REDIS_URL" $redis -}}
-{{- $_ := set $e "CELERY_BROKER_URL" $redis -}}
+{{- /* the Celery broker is the same server unless `celery.broker` names another one (a durable Valkey, with AOF): the cache then keeps only caches and sessions */ -}}
+{{- $broker := $redis -}}
+{{- $cb := ($v.celery | default dict).broker | default dict -}}
+{{- if $cb.existingSecret }}
+{{- $broker = include "messages.secretRef" (list $cb.existingSecret ($cb.urlKey | default "url")) | fromYaml -}}
+{{- else if $cb.url }}
+{{- $broker = $cb.url -}}
 {{- end }}
+{{- if $redis }}{{- $_ := set $e "REDIS_URL" $redis -}}{{- end }}
+{{- if $broker }}{{- $_ := set $e "CELERY_BROKER_URL" $broker -}}{{- end }}
 {{- /* OpenSearch */ -}}
 {{- if $v.opensearch.enabled }}
 {{- if $v.opensearch.existingSecret }}

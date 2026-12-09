@@ -71,6 +71,16 @@ redis:
   ## @param redis.urlKey Key of the URL in that Secret
   urlKey: url
 
+## @section Celery broker
+celery:
+  broker:
+    ## @param celery.broker.url URL of the broker (`CELERY_BROKER_URL`), when it is not the server of `redis.url`: a durable Valkey (AOF) for the tasks, while `redis` keeps the cache and the sessions. Unset: the broker is `redis.url`.
+    url: ""
+    ## @param celery.broker.existingSecret Secret that holds the URL when it carries a password
+    existingSecret: ""
+    ## @param celery.broker.urlKey Key of the URL in that Secret
+    urlKey: url
+
 ## @section OpenSearch
 opensearch:
   ## @param opensearch.enabled false turns the search indexing off (`OPENSEARCH_INDEX_THREADS=False`) and removes the index Job

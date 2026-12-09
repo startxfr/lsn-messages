@@ -97,6 +97,14 @@ for d in docs:
 print(seen, "pod specs;", "; ".join(errs) or "all as given", file=sys.stderr)
 sys.exit(1 if errs or seen < 9 else 0)
 PY
+# the Celery broker: the redis URL by default, a server of its own when asked
+helm template m "$chart" --set redis.url=redis://cache:6379 | grep -A1 -E 'name: "(REDIS_URL|CELERY_BROKER_URL)"' | grep -c 'redis://cache:6379' | grep -qx 14 \
+  && ok "broker: by default the same server as the cache, on every pod of the backend image" || ko "broker: by default the same server as the cache"
+count "broker: a URL of its own"                7 'value: "redis://durable:6379"' --set redis.url=redis://cache:6379 --set celery.broker.url=redis://durable:6379
+count "broker: the cache URL is kept"           7 'value: "redis://cache:6379"' --set redis.url=redis://cache:6379 --set celery.broker.url=redis://durable:6379
+count "broker: a Secret of its own"             7 'name: broker$' --set redis.url=redis://cache:6379 --set celery.broker.existingSecret=broker
+count "broker: no broker without any URL"       0 'CELERY_BROKER_URL'
+count "broker: a broker alone is enough"       7 'CELERY_BROKER_URL' --set celery.broker.url=redis://durable:6379
 # the environment derived from the values
 count "env: the application secrets come from the Secret" 3 'name: app$' "${conn[@]}" --set pymta.enabled=false --set workers.pools=null --set workers.beat.enabled=false --set jobs.migrate.enabled=false --set jobs.searchIndex.enabled=false --set frontend.replicas=0
 count "env: no index prefix by default"         0 'OPENSEARCH_INDEX_PREFIX'
