@@ -71,6 +71,9 @@ for s in by("Service"):
 for n in ("m-messages-backend", "m-messages-frontend"):
     c = deps[n]["spec"]["template"]["spec"]["containers"][0]
     if "livenessProbe" not in c or "readinessProbe" not in c: errs.append(n + " probes")
+# the database check of the backend must not be its liveness probe
+bc = deps["m-messages-backend"]["spec"]["template"]["spec"]["containers"][0]
+if "tcpSocket" not in bc["livenessProbe"] or bc["readinessProbe"]["httpGet"]["path"] != "/__heartbeat__/": errs.append("backend liveness is TCP, readiness is /__heartbeat__/")
 print("\n".join(errs), file=sys.stderr)
 sys.exit(1 if errs else 0)
 PY
@@ -82,6 +85,7 @@ count "env: the index prefix reaches every pod of the backend image" 7 'OPENSEAR
 count "env: search off removes the index job"   0 'search-index$' --set opensearch.enabled=false
 count "env: search off sets the switch"         6 'OPENSEARCH_INDEX_THREADS' --set opensearch.enabled=false
 count "env: the CA of the cluster is mounted"   7 'path: ca.crt' --set opensearch.caSecret=os-ca
+count "env: no CA mount when the search is off"   0 'path: ca.crt' --set opensearch.caSecret=os-ca --set opensearch.enabled=false
 count "env: the CA private key is not mounted"  0 'ca.key' --set opensearch.caSecret=os-ca
 count "env: one bucket serves the three message storages" 63 'STORAGE_MESSAGE_(IMPORTS|BLOBS|EXPORTS)_(BUCKET_NAME|ENDPOINT_URL|ACCESS_KEY)' "${conn[@]}"
 count "env: a bucket per storage can differ"    7 'value: "imp"' --set s3.endpoint=https://s3 --set s3.bucket=b --set s3.buckets.imports=imp

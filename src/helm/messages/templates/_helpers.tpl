@@ -317,12 +317,17 @@ imagePullSecrets:
 {{- end }}
 
 {{/*
-An HTTP probe. Requires a dict with "probe" (path and the numeric settings) and "port".
+An HTTP probe, or a TCP one with `tcp: true`. Requires a dict with "probe" (path and the numeric settings) and "port".
 */}}
 {{- define "messages.probe" -}}
+{{- if .probe.tcp }}
+tcpSocket:
+  port: {{ .port }}
+{{- else }}
 httpGet:
   path: {{ .probe.path }}
   port: {{ .port }}
+{{- end }}
 {{- range $key := list "initialDelaySeconds" "periodSeconds" "timeoutSeconds" "failureThreshold" "successThreshold" }}
 {{- if hasKey $.probe $key }}
 {{ $key }}: {{ index $.probe $key }}
@@ -385,7 +390,7 @@ or "command" (lists, optional), "ports" (list of port dicts, optional) and "prob
   volumeMounts:
     - name: tmp
       mountPath: /tmp
-    {{- if $root.Values.opensearch.caSecret }}
+    {{- if and $root.Values.opensearch.enabled $root.Values.opensearch.caSecret }}
     - name: opensearch-ca
       mountPath: /etc/opensearch-ca
       readOnly: true
@@ -399,7 +404,7 @@ or "command" (lists, optional), "ports" (list of port dicts, optional) and "prob
 {{- define "messages.backend.volumes" -}}
 - name: tmp
   emptyDir: {}
-{{- if .Values.opensearch.caSecret }}
+{{- if and .Values.opensearch.enabled .Values.opensearch.caSecret }}
 - name: opensearch-ca
   secret:
     secretName: {{ .Values.opensearch.caSecret }}

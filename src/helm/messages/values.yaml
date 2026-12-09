@@ -185,14 +185,16 @@ backend:
     annotations: {}
   securityContext: null
   probes:
+    ## The backend has no load balancer endpoint: `/__heartbeat__/` checks the database, so it is the readiness and startup probe only, and
+    ## the liveness probe is a TCP one (a database outage must not restart the pods).
     liveness:
-      path: /__lbheartbeat__/
+      tcp: true
       initialDelaySeconds: 10
     readiness:
       path: /__heartbeat__/
       initialDelaySeconds: 10
     startup:
-      path: /__lbheartbeat__/
+      path: /__heartbeat__/
       failureThreshold: 30
       periodSeconds: 5
   resources: {}
