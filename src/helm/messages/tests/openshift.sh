@@ -153,6 +153,15 @@ count "sso keycloak: and the default engine is not rendered" 0 'cached_db' "${oi
 count "sso keycloak: an envVars entry replaces silent login" 9 'value: "False"' "${oidc[@]}" --set-string envVars.FRONTEND_SILENT_LOGIN_ENABLED=False
 count "sso proconnect: neither setting"         0 'FRONTEND_SILENT_LOGIN_ENABLED|SESSION_ENGINE' --set oidc.preset=proconnect --set oidc.issuer=https://pc
 count "sso none: neither setting"               0 'FRONTEND_SILENT_LOGIN_ENABLED|SESSION_ENGINE'
+# the back-channel logout compares the iss of the logout token with OIDC_OP_URL, exactly (django-lasuite)
+count "logout keycloak: OIDC_OP_URL is set"            9 'name: "OIDC_OP_URL"' "${oidc[@]}"
+count "logout keycloak: OIDC_OP_URL is the issuer"     9 'value: "https://kc/realms/r"$' "${oidc[@]}"
+count "logout keycloak: a trailing slash is dropped"   9 'value: "https://kc/realms/r"$' "${oidc[@]}" --set oidc.issuer=https://kc/realms/r/
+count "logout keycloak: not the internal issuer"       9 'value: "https://kc/realms/r"$' "${oidc[@]}" --set oidc.internalIssuer=http://kc.internal/realms/r
+count "logout keycloak: an envVars entry wins"         9 'value: "https://other.example.com/realms/x"' "${oidc[@]}" --set envVars.OIDC_OP_URL=https://other.example.com/realms/x
+count "logout keycloak: and the issuer is not rendered" 0 'value: "https://kc/realms/r"$' "${oidc[@]}" --set envVars.OIDC_OP_URL=https://other.example.com/realms/x
+count "logout proconnect: no OIDC_OP_URL"              0 'OIDC_OP_URL' --set oidc.preset=proconnect --set oidc.issuer=https://pc
+count "logout none: no OIDC_OP_URL"                    0 'OIDC_OP_URL'
 # the clearsessions CronJob (WP-0013 C4): only when the sessions are in the database
 cs=(--show-only templates/clearsessions.yaml)
 count "clearsessions: a CronJob with the keycloak preset"   1 '^kind: CronJob$' "${oidc[@]}" "${cs[@]}"

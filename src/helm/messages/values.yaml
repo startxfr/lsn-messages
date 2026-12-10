@@ -120,7 +120,7 @@ s3:
 oidc:
   ## @param oidc.preset `keycloak`, `proconnect` or `none`. Sets the OIDC endpoints and scopes (and, for `keycloak`, the claims that make the full name: `given_name,family_name`) as defaults below `envVars`.
   preset: none
-  ## @param oidc.issuer URL of the realm (keycloak) or of the provider (proconnect), as the browser reaches it
+  ## @param oidc.issuer URL of the realm (keycloak) or of the provider (proconnect), as the browser reaches it. With the `keycloak` preset it is also written as `OIDC_OP_URL` (trailing slash dropped), which the OIDC back-channel logout compares exactly with the `iss` of the logout token: it must be the URL that Keycloak puts in `iss`, the public one. An `envVars` entry wins
   issuer: ""
   ## @param oidc.internalIssuer Same, as the pods reach it, when the public address is not reachable or trusted from the cluster
   internalIssuer: ""
