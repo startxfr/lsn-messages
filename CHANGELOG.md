@@ -78,6 +78,10 @@ and this project adheres to
 - The DSFR theme jar `dsfr-2.3.4.jar`. A realm that selected the `DSFR` theme
   must select `lst-dsfr` once after the upgrade
 
+### Fixed
+
+- Keep the name of the `clearsessions` CronJob within 52 characters, with a hash of the full name when it is longer
+
 ### Security
 
 - Keycloak 26.8.2 fixes more than 30 CVEs, among them CVE-2026-117691 (SAML

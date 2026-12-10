@@ -213,5 +213,11 @@ count "mpa: the volumes rspamd writes to"       3 'mountPath: /(var/lib/rspamd|r
 count "mpa: the backend knows its address"      8 'rspamd_url' --set mpa.enabled=true --set mpa.image.tag=3.12
 # the monitor
 count "monitor: one ServiceMonitor on the metrics Service" 1 '^kind: ServiceMonitor$' --set serviceMonitor.enabled=true
+# the CronJob name: at most 52 characters (the limit of a CronJob name), kept as it is when it fits
+longrelease=ctl-messages-release-name-for-the-length-test
+cjname() { helm template "$1" "$chart" "${oidc[@]}" --show-only templates/clearsessions.yaml | grep -E '^  name: ' | head -1 | sed 's/^  name: //'; }
+long=$(cjname "$longrelease")
+if [ "${#long}" -ge 1 ] && [ "${#long}" -le 52 ]; then ok "clearsessions: the CronJob name of a long release has ${#long} characters (at most 52)"; else ko "clearsessions: CronJob name '$long' (${#long} characters)"; fi
+if [ "$(cjname m)" = "m-messages-backend-clearsessions" ]; then ok "clearsessions: a name that fits is kept"; else ko "clearsessions: the short name is $(cjname m)"; fi
 
 exit $fail

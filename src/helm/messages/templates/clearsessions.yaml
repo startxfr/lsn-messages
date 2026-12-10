@@ -4,7 +4,7 @@
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: {{ printf "%s-clearsessions" (include "messages.backend.fullname" .) | trunc 63 | trimSuffix "-" }}
+  name: {{ include "messages.cronjob.name" (dict "fullName" (include "messages.backend.fullname" .) "job" "clearsessions") }}
   namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "messages.common.labels" (list . "backend-cronjob") | nindent 4 }}
