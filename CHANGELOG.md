@@ -14,6 +14,7 @@ and this project adheres to
 - Turn on silent login and database sessions with the `keycloak` preset of the chart (`oidc.silentLogin`, `oidc.sessionEngine`), for single sign-on and OIDC back-channel logout inside a Suite
 - Run `clearsessions` daily (CronJob `backend.clearSessions`) when the sessions are kept in the database
 - Set `OIDC_OP_URL` to the issuer with the `keycloak` preset of the chart: the OIDC back-channel logout compares it with the `iss` of the logout token
+- Read `OIDC_OP_URL` from the environment: the setting did not exist, so the OIDC back-channel logout failed with an `AttributeError` on every logout token
 - Add `OPENSEARCH_INDEX_PREFIX` so that several instances can share one
   OpenSearch cluster (index `<prefix>messages`, `messages` by default)
 - Support passkey sign-in in the `lst-dsfr` Keycloak theme (off by default)
